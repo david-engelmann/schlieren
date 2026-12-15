@@ -2,6 +2,16 @@
 
 All notable changes to `schlieren` are documented in this file.
 
+## [0.4.0] - 2026-12-15
+
+### Added
+- **Pure-Rust GGUF v2/v3 Reader (`gguf_io`)**: Zero-copy memory-mapped parsing and `F32`, `F16`, `BF16`, `Q4_0`, and `Q8_0` dequantization integrated into `CheckpointIndex` / `CheckpointReader`.
+- **Intruder Dimension Detection**: Exact Shuttleworth intruder-dimension orthogonality scoring (`intruder_dimension_score` / `intruder_score`) against the pre-trained top singular subspace.
+- **LoRA Merge Correctness Verifier (`verify-merge`)**: Elementwise verification of `W_merged == W_base + scale * B @ A` plus zero-drift checks on unadapted tensors (`verify_lora_merge`).
+- **Multi-Step Trajectory Geometry (`trajectory`)**: Streaming path-length, net displacement, tortuosity, consecutive step cosine alignment, per-layer drift curves, and interactive HTML5 Trajectory Cards (`render_html_trajectory_card`).
+- **Linear CKA Representation Drift**: Layerwise Linear CKA & principal-angle subspace similarity (`run_representation_drift`, `RepresentationDriftSpec`, inline SVG chart in HTML5 Model Diff Cards).
+- **Rich Terminal Summary**: Compact ASCII summary table mode (`--summary`, `render_terminal_summary`).
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

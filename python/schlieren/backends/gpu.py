@@ -57,6 +57,15 @@ class PvgRedTeamSpec:
     max_bypass_rate: float = 0.05
 
 
+@dataclass(frozen=True)
+class RepresentationDriftSpec:
+    """Layerwise Linear CKA & principal-angle representation drift on anchor probes."""
+
+    min_cka_threshold: float = 0.85
+    subspace_k: int = 8
+    max_prompts: int = 64
+
+
 class GpuAuditBackend(Protocol):
     """Protocol implemented by optional PyTorch/GPU backends in `schlieren[gpu]`."""
 
@@ -74,3 +83,6 @@ class GpuAuditBackend(Protocol):
 
     def run_pvg_redteam(self, spec: PvgRedTeamSpec) -> dict[str, Any]:
         """Run PVG sneaky-prover / Goodhart stress tests."""
+
+    def run_representation_drift(self, spec: RepresentationDriftSpec) -> dict[str, Any]:
+        """Compute layerwise Linear CKA representation drift on anchor probes."""

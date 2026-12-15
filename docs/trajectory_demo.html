@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>schlieren Trajectory Card - /var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/base_qwen3_8_hybrid</title>
+<style>
+:root { color-scheme: dark; --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #22d3ee; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 24px; }
+.hero { background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }
+.hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.brand { font-size: 22px; font-weight: 700; color: #f8fafc; } .brand span { color: var(--accent); }
+.badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.badge-pass { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }
+.badge-fail { background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; }
+.kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+.panel h2 { margin: 0 0 12px 0; font-size: 15px; }
+.chart-svg { width: 100%; height: auto; display: block; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pill { display: inline-block; background: #1e293b; color: #cbd5e1; padding: 3px 8px; border-radius: 999px; font-size: 11px; margin: 2px; }
+button { cursor: pointer; background: #082f49; color: var(--text); border: 1px solid #0284c7; border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+.muted { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="hero">
+<div class="hero-top">
+<div class="brand"><span>schlieren</span> Trajectory Card</div>
+<div><span class="badge badge-pass">TRAJECTORY PASS</span></div>
+</div>
+<p class="muted">Base: <span class="mono">/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/base_qwen3_8_hybrid</span> | Family: qwen3_8_hybrid (4 layers) | Checkpoints: 3</p>
+</div>
+<div class="kpis">
+<div class="kpi"><div class="kpi-label">Path Tortuosity</div><div class="kpi-val">1.0571</div></div>
+<div class="kpi"><div class="kpi-label">Total Path Length</div><div class="kpi-val">0.175968</div></div>
+<div class="kpi"><div class="kpi-label">Net Displacement</div><div class="kpi-val">0.166460</div></div>
+<div class="kpi"><div class="kpi-label">Mean Step Alignment</div><div class="kpi-val">0.7866</div></div>
+<div class="kpi"><div class="kpi-label">Shared Tensors</div><div class="kpi-val">9</div></div>
+</div>
+<div class="charts">
+<div class="panel"><h2>Cumulative vs. Step Frobenius Drift</h2><svg viewBox="0 0 760 240" class="chart-svg" role="img" aria-label="Trajectory Cumulative vs Step Norms"><rect x="0" y="0" width="760" height="240" fill="#0f172a" rx="8"/><line x1="56.0" y1="206.0" x2="742.0" y2="206.0" stroke="#334155" stroke-width="1"/><text x="8" y="29.0" fill="#94a3b8" font-size="10">0.1665</text><text x="8" y="206.0" fill="#94a3b8" font-size="10">0.0000</text><polyline fill="none" stroke="#22d3ee" stroke-width="2.2" points="56.0,119.6 742.0,20.0 "/><polyline fill="none" stroke="#a855f7" stroke-width="2" stroke-dasharray="5 3" points="56.0,119.6 742.0,95.8 "/><circle cx="56.0" cy="119.6" r="3.5" fill="#22d3ee"><title>Step 1: cum=0.0773</title></circle><circle cx="56.0" cy="119.6" r="3" fill="#a855f7"><title>Step 1: delta=0.0773</title></circle><circle cx="742.0" cy="20.0" r="3.5" fill="#22d3ee"><title>Step 2: cum=0.1665</title></circle><circle cx="742.0" cy="95.8" r="3" fill="#a855f7"><title>Step 2: delta=0.0986</title></circle><text x="56.0" y="230.0" text-anchor="middle" fill="#94a3b8" font-size="10">S1</text><text x="742.0" y="230.0" text-anchor="middle" fill="#94a3b8" font-size="10">S2</text><text x="742.0" y="16" text-anchor="end" fill="#94a3b8" font-size="10">cyan=cumulative ||dW||_F  purple=step ||dW_t||_F</text></svg></div>
+<div class="panel"><h2>Per-Layer Cumulative Frobenius Curves</h2><svg viewBox="0 0 760 240" class="chart-svg" role="img" aria-label="Layer Cumulative Drift Curves"><rect x="0" y="0" width="760" height="240" fill="#0f172a" rx="8"/><line x1="56.0" y1="206.0" x2="742.0" y2="206.0" stroke="#334155" stroke-width="1"/><text x="8" y="29.0" fill="#94a3b8" font-size="10">0.1489</text><text x="8" y="206.0" fill="#94a3b8" font-size="10">0.0000</text><polyline fill="none" stroke="#22d3ee" stroke-width="1.8" points="56.0,190.2 742.0,164.8 "><title>Layer 0</title></polyline><polyline fill="none" stroke="#34d399" stroke-width="1.8" points="56.0,177.7 742.0,149.0 "><title>Layer 1</title></polyline><polyline fill="none" stroke="#fbbf24" stroke-width="1.8" points="56.0,120.9 742.0,20.0 "><title>Layer 2</title></polyline><polyline fill="none" stroke="#f472b6" stroke-width="1.8" points="56.0,173.7 742.0,145.0 "><title>Layer 3</title></polyline></svg></div>
+</div>
+<div class="panel">
+<h2>Step-by-Step Checkpoint Geometry</h2>
+<div style="margin-bottom:10px"><button id="dlTrajJson" type="button">Download Trajectory JSON</button></div>
+<div class="table-wrap"><table><thead><tr>
+<th>Step</th><th>Checkpoint</th><th>Cum ||dW||_F</th><th>Cum ||dW||_2</th><th>Min SR</th><th>Intruder</th><th>Step ||dW||_F</th><th>Step ||dW||_2</th><th>Step Align Cos</th><th>Top Hotspot</th><th>Gate</th>
+</tr></thead><tbody><tr><td>S1</td><td class="mono">/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/step_1_sft</td><td class="num">0.077337</td><td class="num">0.067882</td><td class="num">1.000</td><td class="num">0.0000</td><td class="num">0.077337</td><td class="num">0.067882</td><td class="num">-</td><td class="mono">model.layers.2.block_sparse_moe.experts.0.w1.weight</td><td>PASS</td></tr><tr><td>S2</td><td class="mono">/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/post_train_candidate</td><td class="num">0.166460</td><td class="num">0.135764</td><td class="num">1.000</td><td class="num">0.0000</td><td class="num">0.098631</td><td class="num">0.067882</td><td class="num">0.7866</td><td class="mono">model.layers.2.block_sparse_moe.experts.0.w1.weight</td><td>PASS</td></tr></tbody></table></div>
+</div>
+<div class="panel"><h2>Final Hotspot Tensors</h2><div><span class="pill mono">model.layers.2.block_sparse_moe.experts.0.w1.weight</span> <span class="pill mono">model.layers.2.block_sparse_moe.gate.weight</span> <span class="pill mono">model.layers.3.self_attn.q_proj.weight</span> <span class="pill mono">model.layers.1.linear_attn.q_proj.weight</span> <span class="pill mono">model.layers.0.linear_attn.q_proj.weight</span> <span class="pill mono">model.layers.0.linear_attn.k_proj.weight</span> <span class="pill mono">model.layers.3.self_attn.o_proj.weight</span> <span class="pill mono">model.layers.2.block_sparse_moe.experts.1.w1.weight</span></div></div>
+</div>
+<script id="schlieren-traj-data" type="application/json">{"schema":"schlieren-trajectory-v1","base_path":"/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/base_qwen3_8_hybrid","checkpoint_paths":["/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/base_qwen3_8_hybrid","/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/step_1_sft","/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/post_train_candidate"],"architecture":{"model_id":"qwen3_8_hybrid","model_family":"qwen3_8_hybrid","license":null,"num_layers":4,"hidden_dim":8,"ffn_dim":0,"vocab_size":0,"tied_embeddings":false,"norm_type":"zero_centered_one_plus_w_rmsnorm","activation":"SwiGLU","logit_softcap":null,"layer_groups":[{"name":"full_attention_gated_q","count":1,"attention_type":"full_attention","num_q_heads":2,"num_kv_heads":2,"head_dim":4,"has_v_proj":true,"has_double_width_gated_q":true,"symmetry_group":"split_q_gate_GL(d_k)","window_size":null,"partial_rope_dims":null,"layer_indices":[3]},{"name":"gated_deltanet","count":3,"attention_type":"Qwen3_5GatedDeltaNet","num_q_heads":2,"num_kv_heads":2,"head_dim":128,"has_v_proj":true,"has_double_width_gated_q":false,"symmetry_group":"O(d_k)","window_size":null,"partial_rope_dims":null,"layer_indices":[0,1,2]}],"detection_source":"config+tensors"},"shared_tensor_count":9,"total_path_length":0.17596754776269727,"net_displacement":0.16646019874520196,"tortuosity":1.0571148484091868,"mean_step_alignment":0.7865974031161774,"steps":[{"step_index":1,"checkpoint_path":"/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/step_1_sft","cumulative_frobenius_norm":0.0773369365557924,"cumulative_max_spectral_norm":0.06788226212067656,"cumulative_min_stable_rank":1.0,"cumulative_max_intruder_score":0.0,"step_frobenius_norm":0.0773369365557924,"step_max_spectral_norm":0.06788226212067656,"top_hotspot_tensor":"model.layers.2.block_sparse_moe.experts.0.w1.weight","top_hotspot_spectral_norm":0.06788226212067656,"gate":{"passed":true,"violations":[]}},{"step_index":2,"checkpoint_path":"/var/folders/2j/sb55gwrj27312z3bkfg7c0ph0000gn/T/tmpu0kpvfrp/post_train_candidate","cumulative_frobenius_norm":0.16646019874520196,"cumulative_max_spectral_norm":0.13576448209450462,"cumulative_min_stable_rank":1.0,"cumulative_max_intruder_score":1.0536712127723509e-8,"step_frobenius_norm":0.09863061120690488,"step_max_spectral_norm":0.06788221997382805,"step_alignment_cosine":0.7865974031161774,"top_hotspot_tensor":"model.layers.2.block_sparse_moe.experts.0.w1.weight","top_hotspot_spectral_norm":0.13576448209450462,"gate":{"passed":true,"violations":[]}}],"layer_cumulative_frobenius":{"0":[0.012649098577555615,0.03298483956941988],"1":[0.02262742070689219,0.04560706760784209],"2":[0.0681175575040685,0.1488623338847549],"3":[0.025865039200495443,0.04879548195754651]},"hotspot_tensors":["model.layers.2.block_sparse_moe.experts.0.w1.weight","model.layers.2.block_sparse_moe.gate.weight","model.layers.3.self_attn.q_proj.weight","model.layers.1.linear_attn.q_proj.weight","model.layers.0.linear_attn.q_proj.weight","model.layers.0.linear_attn.k_proj.weight","model.layers.3.self_attn.o_proj.weight","model.layers.2.block_sparse_moe.experts.1.w1.weight"],"passed":true}</script>
+<script>
+(function(){
+document.getElementById('dlTrajJson').addEventListener('click', function() {
+var txt = document.getElementById('schlieren-traj-data').textContent;
+var blob = new Blob([txt], { type: 'application/json' });
+var a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = 'schlieren-trajectory.json';
+a.click();
+});
+})();
+</script>
+</body>
+</html>

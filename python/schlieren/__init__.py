@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -10,10 +11,11 @@ from schlieren import _native
 from schlieren.hub import inspect_hf_header
 from schlieren.probes import load_anchor_probes
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "__version__",
+    "analyze_trajectory",
     "blake3_hex",
     "detect_architecture",
     "diff_checkpoints",
@@ -24,9 +26,12 @@ __all__ = [
     "load_anchor_probes",
     "merge_mechanistic_audit",
     "render_html_card",
+    "render_html_trajectory_card",
+    "render_terminal_summary",
     "sign_attestation",
     "sign_durer_witness",
     "verify_attestation",
+    "verify_lora_merge",
 ]
 
 
@@ -171,3 +176,51 @@ def merge_mechanistic_audit(
 def blake3_hex(data: bytes) -> str:
     """Compute lowercase 64-char BLAKE3 digest of `data`."""
     return _native.blake3_hex(data)
+
+
+def analyze_trajectory(
+    checkpoints: Sequence[str | Path],
+    *,
+    top_k: int = 3,
+    max_spectral_norm: float | None = None,
+    max_top1_energy_ratio: float | None = None,
+    min_stable_rank: float | None = None,
+) -> dict[str, Any]:
+    """Analyze a multi-checkpoint post-training trajectory `[base, step_1, ..., step_N]`."""
+    raw = _native.analyze_trajectory_json(
+        [str(p) for p in checkpoints],
+        top_k=top_k,
+        max_spectral_norm=max_spectral_norm,
+        max_top1_energy_ratio=max_top1_energy_ratio,
+        min_stable_rank=min_stable_rank,
+    )
+    return json.loads(raw)
+
+
+def render_html_trajectory_card(report: dict[str, Any] | str) -> str:
+    """Render a zero-CDN interactive HTML5 Trajectory Card from a trajectory report."""
+    rep_json = report if isinstance(report, str) else json.dumps(report)
+    return _native.render_html_trajectory_card(rep_json)
+
+
+def verify_lora_merge(
+    base_path: str | Path,
+    adapter_path: str | Path,
+    merged_path: str | Path,
+    *,
+    tolerance: float = 1e-3,
+) -> dict[str, Any]:
+    """Verify mathematically that `merged_path == base_path + scale * B @ A` within `tolerance`."""
+    raw = _native.verify_lora_merge_json(
+        str(base_path),
+        str(adapter_path),
+        str(merged_path),
+        tolerance=tolerance,
+    )
+    return json.loads(raw)
+
+
+def render_terminal_summary(report: dict[str, Any] | str) -> str:
+    """Render a compact ASCII summary table from a `DiffReport`."""
+    rep_json = report if isinstance(report, str) else json.dumps(report)
+    return _native.render_terminal_summary(rep_json)

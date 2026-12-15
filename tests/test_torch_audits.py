@@ -117,6 +117,8 @@ def test_kfac_causal_eap_ste_clt_crosscoder_contrastive_and_pvg(tmp_path: Path) 
     assert mech["eap_ig"]["jumprelu_clt_l0"] >= 0.0
     assert mech["contrastive_logit"]["anchor_tokens"] > 0
     assert mech["pvg_redteam"]["goodhart_gap"] == 0.0
+    assert 0.0 <= mech["representation_drift"]["mean_linear_cka"] <= 1.0
+    assert mech["representation_drift"]["min_linear_cka"] > 0.85
 
     base_dir = tmp_path / "base"
     cand_dir = tmp_path / "cand"
@@ -137,4 +139,5 @@ def test_kfac_causal_eap_ste_clt_crosscoder_contrastive_and_pvg(tmp_path: Path) 
     html = schlieren.render_html_card(merged, attestation=att)
     assert "Fisher-Rao IGS [kfac]" in html
     assert "Per-Layer Fisher-Rao IGS" in html
+    assert "Linear CKA Drift" in html
     assert "causal" in html

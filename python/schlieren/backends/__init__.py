@@ -7,6 +7,7 @@ from schlieren.backends.gpu import (
     FisherRaoIgsSpec,
     GpuAuditBackend,
     PvgRedTeamSpec,
+    RepresentationDriftSpec,
 )
 from schlieren.backends.torch_audits import (
     TorchGpuAuditBackend,
@@ -15,6 +16,7 @@ from schlieren.backends.torch_audits import (
     run_eap_ig,
     run_fisher_rao_igs,
     run_pvg_redteam,
+    run_representation_drift,
 )
 
 __all__ = [
@@ -24,10 +26,12 @@ __all__ = [
     "FisherRaoIgsSpec",
     "GpuAuditBackend",
     "PvgRedTeamSpec",
+    "RepresentationDriftSpec",
     "TorchGpuAuditBackend",
     "run_contrastive_logit_audit",
     "run_delta_crosscoder",
     "run_eap_ig",
     "run_fisher_rao_igs",
     "run_pvg_redteam",
+    "run_representation_drift",
 ]

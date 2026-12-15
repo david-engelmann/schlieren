@@ -130,3 +130,56 @@ def test_arch_presets_and_detection() -> None:
     )
     assert detected["model_family"] == "gemma4"
     assert detected["layer_groups"][0]["has_v_proj"] is False
+
+
+def test_trajectory_verify_merge_and_terminal_summary(tmp_path: Path) -> None:
+    base = tmp_path / "base"
+    step1 = tmp_path / "step1"
+    step2 = tmp_path / "step2"
+    lora = tmp_path / "lora"
+    merged = tmp_path / "merged"
+    for p in (base, step1, step2, lora, merged):
+        p.mkdir()
+
+    w0 = [1.0, 0.0, 0.0, 1.0, 0.5, -0.5, 0.25, 0.75]
+    w1 = [w0[i] + (0.2 if i == 0 else 0.0) for i in range(8)]
+    w2 = [w0[i] + (0.4 if i == 0 else 0.0) for i in range(8)]
+    _write_f32_safetensors(base / "model.safetensors", {"model.layers.0.q.weight": ([2, 4], w0)})
+    _write_f32_safetensors(step1 / "model.safetensors", {"model.layers.0.q.weight": ([2, 4], w1)})
+    _write_f32_safetensors(step2 / "model.safetensors", {"model.layers.0.q.weight": ([2, 4], w2)})
+
+    traj = schlieren.analyze_trajectory([base, step1, step2])
+    assert traj["schema"] == "schlieren-trajectory-v1"
+    assert traj["passed"] is True
+    assert abs(traj["tortuosity"] - 1.0) < 1e-6
+    traj_html = schlieren.render_html_trajectory_card(traj)
+    assert traj_html.startswith("<!DOCTYPE html>")
+    assert traj_html.isascii()
+
+    diff_rep = schlieren.diff_checkpoints(base, step2)
+    summary_txt = schlieren.render_terminal_summary(diff_rep)
+    assert summary_txt.isascii()
+    assert "[PASS]" in summary_txt
+
+    (lora / "adapter_config.json").write_text(
+        json.dumps({"r": 2, "lora_alpha": 4.0, "use_rslora": False}), encoding="utf-8"
+    )
+    a_vals = [0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0]
+    b_vals = [0.5, 0.0, 0.0, -0.5]
+    _write_f32_safetensors(
+        lora / "adapter_model.safetensors",
+        {
+            "model.layers.0.q.lora_A.weight": ([2, 4], a_vals),
+            "model.layers.0.q.lora_B.weight": ([2, 2], b_vals),
+        },
+    )
+    merged_w = list(w0)
+    merged_w[0] += 2.0 * (0.5 * 0.1)
+    merged_w[5] += 2.0 * (-0.5 * 0.1)
+    _write_f32_safetensors(
+        merged / "model.safetensors",
+        {"model.layers.0.q.weight": ([2, 4], merged_w)},
+    )
+    vm = schlieren.verify_lora_merge(base, lora, merged, tolerance=1e-5)
+    assert vm["passed"] is True
+    assert vm["max_abs_error"] < 1e-6

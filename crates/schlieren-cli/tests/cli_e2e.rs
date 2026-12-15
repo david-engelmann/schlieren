@@ -149,4 +149,51 @@ fn cli_diff_report_attest_verify_and_gate_fail() {
             .unwrap()
             .success()
     );
+
+    // Trajectory + HTML card + --summary E2E
+    let step2 = dir.path().join("step2");
+    fs::create_dir_all(&step2).unwrap();
+    let step2_w = vec![0.5_f32; 16];
+    write_f32_st(
+        &step2.join("model.safetensors"),
+        vec![(
+            "model.layers.0.self_attn.q_proj.weight",
+            vec![4, 4],
+            step2_w,
+        )],
+    );
+    let traj_json = dir.path().join("traj.json");
+    let traj_html = dir.path().join("traj.html");
+    let traj_out = Command::new(bin)
+        .args([
+            "trajectory",
+            base.to_str().unwrap(),
+            cand.to_str().unwrap(),
+            step2.to_str().unwrap(),
+            "--json",
+            traj_json.to_str().unwrap(),
+            "--html",
+            traj_html.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(traj_out.status.success());
+    assert!(
+        fs::read_to_string(&traj_html)
+            .unwrap()
+            .contains("Trajectory Card")
+    );
+
+    let sum_out = Command::new(bin)
+        .args([
+            "diff",
+            base.to_str().unwrap(),
+            cand.to_str().unwrap(),
+            "--summary",
+        ])
+        .output()
+        .unwrap();
+    assert!(sum_out.status.success());
+    let sum_str = String::from_utf8(sum_out.stdout).unwrap();
+    assert!(sum_str.contains("schlieren weight-diff summary [PASS]"));
 }

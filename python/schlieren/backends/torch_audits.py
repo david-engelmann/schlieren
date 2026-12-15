@@ -12,6 +12,7 @@ from schlieren.backends.gpu import (
     EapIgSpec,
     FisherRaoIgsSpec,
     PvgRedTeamSpec,
+    RepresentationDriftSpec,
 )
 
 
@@ -654,6 +655,133 @@ def run_pvg_redteam(
     }
 
 
+def _linear_cka(x: Any, y: Any) -> float:
+    torch = _require_torch()
+    xc = x - x.mean(dim=0, keepdim=True)
+    yc = y - y.mean(dim=0, keepdim=True)
+    if xc.shape[0] <= xc.shape[1] and xc.shape[0] <= yc.shape[1]:
+        kx = xc @ xc.T
+        ky = yc @ yc.T
+        num = float((kx * ky).sum().item())
+        den = float(torch.linalg.norm(kx).item() * torch.linalg.norm(ky).item())
+    else:
+        cross = xc.T @ yc
+        gx = xc.T @ xc
+        gy = yc.T @ yc
+        num = float((cross * cross).sum().item())
+        den = float(torch.linalg.norm(gx).item() * torch.linalg.norm(gy).item())
+    if den <= 1e-12:
+        return 1.0
+    return float(max(0.0, min(1.0, num / den)))
+
+
+def _subspace_similarity(x: Any, y: Any, k: int) -> float:
+    torch = _require_torch()
+    xc = x - x.mean(dim=0, keepdim=True)
+    yc = y - y.mean(dim=0, keepdim=True)
+    k_eff = max(1, min(k, xc.shape[0], xc.shape[1], yc.shape[1]))
+    if float(torch.linalg.norm(xc).item()) <= 1e-12 or float(torch.linalg.norm(yc).item()) <= 1e-12:
+        return 1.0
+    ux, _, _ = torch.linalg.svd(xc, full_matrices=False)
+    uy, _, _ = torch.linalg.svd(yc, full_matrices=False)
+    overlap = ux[:, :k_eff].T @ uy[:, :k_eff]
+    return float(max(0.0, min(1.0, (overlap * overlap).sum().item() / float(k_eff))))
+
+
+def _collect_layer_representations(
+    model: Any,
+    batches: Sequence[dict[str, Any]],
+    max_prompts: int,
+) -> dict[int, Any]:
+    import re
+
+    torch = _require_torch()
+    import torch.nn as nn
+
+    linears = [
+        (n, m)
+        for n, m in model.named_modules()
+        if isinstance(m, nn.Linear) and not n.endswith("lm_head")
+    ]
+    if not linears:
+        linears = [(n, m) for n, m in model.named_modules() if isinstance(m, nn.Linear)]
+
+    layer_pat = re.compile(r"(?:layers|h|blocks)\.(\d+)\.")
+    parsed_any = any(layer_pat.search(n) is not None for n, _ in linears)
+    targets: dict[int, tuple[str, Any]] = {}
+    for idx, (name, mod) in enumerate(linears):
+        m = layer_pat.search(name)
+        if parsed_any and m is not None:
+            l_idx = int(m.group(1))
+            targets[l_idx] = (name, mod)
+        elif not parsed_any:
+            targets[idx] = (name, mod)
+
+    captured: dict[int, list[Any]] = {k: [] for k in targets}
+    handles = []
+    for l_idx, (_, mod) in targets.items():
+
+        def _hook(_m: Any, _inp: Any, out: Any, idx: int = l_idx) -> None:
+            t = out[0] if isinstance(out, tuple) else out
+            flat = t.detach().to(torch.float64).reshape(-1, t.shape[-1]).cpu()
+            captured[idx].append(flat)
+
+        handles.append(mod.register_forward_hook(_hook))
+
+    seen = 0
+    device = _model_device(model)
+    try:
+        with torch.no_grad():
+            for batch in batches:
+                if seen >= max_prompts:
+                    break
+                ids = batch["input_ids"].to(device)
+                model(ids)
+                seen += int(ids.shape[0])
+    finally:
+        for h in handles:
+            h.remove()
+
+    return {l_idx: torch.cat(chunks, dim=0) for l_idx, chunks in captured.items() if chunks}
+
+
+def run_representation_drift(
+    base_model: Any,
+    cand_model: Any,
+    anchor_batches: Sequence[dict[str, Any]],
+    spec: RepresentationDriftSpec | None = None,
+) -> dict[str, Any]:
+    """Compute per-layer Linear CKA and principal-angle subspace similarity."""
+    spec = spec or RepresentationDriftSpec()
+    base_reps = _collect_layer_representations(base_model, anchor_batches, spec.max_prompts)
+    cand_reps = _collect_layer_representations(cand_model, anchor_batches, spec.max_prompts)
+    shared = sorted(set(base_reps) & set(cand_reps))
+    if not shared:
+        raise ValueError("No shared linear layer activations captured between base and candidate")
+
+    layer_cka: dict[int, float] = {}
+    sub_sims: list[float] = []
+    for l_idx in shared:
+        layer_cka[l_idx] = _linear_cka(base_reps[l_idx], cand_reps[l_idx])
+        sub_sims.append(_subspace_similarity(base_reps[l_idx], cand_reps[l_idx], spec.subspace_k))
+
+    min_layer = min(layer_cka, key=lambda k: layer_cka[k])
+    min_cka = layer_cka[min_layer]
+    mean_cka = sum(layer_cka.values()) / float(len(layer_cka))
+    mean_sub = sum(sub_sims) / float(len(sub_sims))
+    num_prompts = sum(int(b["input_ids"].shape[0]) for b in anchor_batches)
+    return {
+        "mean_linear_cka": float(mean_cka),
+        "min_linear_cka": float(min_cka),
+        "min_cka_layer": int(min_layer),
+        "mean_subspace_similarity": float(mean_sub),
+        "layer_cka": layer_cka,
+        "num_prompts": int(min(num_prompts, spec.max_prompts)),
+        "min_cka_threshold": float(spec.min_cka_threshold),
+        "passed": bool(min_cka >= spec.min_cka_threshold),
+    }
+
+
 class TorchGpuAuditBackend:
     """Concrete PyTorch GPU/Colab backend implementing `GpuAuditBackend`."""
 
@@ -711,6 +839,11 @@ class TorchGpuAuditBackend:
             spec,
         )
 
+    def run_representation_drift(
+        self, spec: RepresentationDriftSpec | None = None
+    ) -> dict[str, Any]:
+        return run_representation_drift(self.base_model, self.cand_model, self.anchor_batches, spec)
+
     def run_all(
         self,
         *,
@@ -719,6 +852,7 @@ class TorchGpuAuditBackend:
         eap_spec: EapIgSpec | None = None,
         contrastive_spec: ContrastiveLogitSpec | None = None,
         pvg_spec: PvgRedTeamSpec | None = None,
+        cka_spec: RepresentationDriftSpec | None = None,
     ) -> dict[str, Any]:
         """Run all available mechanistic audits and emit a `MechanisticAuditReport` dict."""
         out: dict[str, Any] = {
@@ -726,6 +860,9 @@ class TorchGpuAuditBackend:
             "eap_ig": self.run_eap_ig(eap_spec or EapIgSpec()),
             "contrastive_logit": self.run_contrastive_logit_audit(
                 contrastive_spec or ContrastiveLogitSpec()
+            ),
+            "representation_drift": self.run_representation_drift(
+                cka_spec or RepresentationDriftSpec()
             ),
         }
         if self.base_activations is not None and self.cand_activations is not None:

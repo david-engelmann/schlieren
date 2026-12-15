@@ -1,15 +1,22 @@
 //! Single-file, zero-CDN, ASCII-only interactive HTML5 Model Diff Card renderer
 //! and canonical JSON serializer for `schlieren-core` reports.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use schlieren_core::{DiffReport, MechEvalAttestation, SchlierenError};
+use schlieren_core::{DiffReport, MechEvalAttestation, SchlierenError, TrajectoryReport};
 
 /// Serialize a `DiffReport` to pretty canonical JSON with trailing newline.
 pub fn render_json_report(report: &DiffReport) -> Result<String, SchlierenError> {
+    let mut s = serde_json::to_string_pretty(report)?;
+    s.push('\n');
+    Ok(s)
+}
+
+/// Serialize a `TrajectoryReport` to pretty canonical JSON with trailing newline.
+pub fn render_json_trajectory(report: &TrajectoryReport) -> Result<String, SchlierenError> {
     let mut s = serde_json::to_string_pretty(report)?;
     s.push('\n');
     Ok(s)
@@ -281,6 +288,58 @@ fn render_igs_layer_svg(per_layer_igs: &std::collections::BTreeMap<String, f64>)
     )
 }
 
+fn render_cka_layer_svg(layer_cka: &BTreeMap<usize, f64>) -> String {
+    if layer_cka.is_empty() {
+        return String::new();
+    }
+    let width = 760.0_f64;
+    let height = 210.0_f64;
+    let pad_l = 48.0_f64;
+    let pad_r = 16.0_f64;
+    let pad_t = 18.0_f64;
+    let pad_b = 34.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+    let n = layer_cka.len().max(1);
+    let step = plot_w / (n as f64);
+    let bw = (step * 0.65).clamp(4.0, 26.0);
+
+    let mut bars = String::new();
+    let mut labels = String::new();
+    for (i, (layer_idx, &cka)) in layer_cka.iter().enumerate() {
+        let clamped = cka.clamp(0.0, 1.0);
+        let h = clamped * plot_h;
+        let x = pad_l + (i as f64) * step + (step - bw) * 0.5;
+        let y = pad_t + plot_h - h;
+        let fill = if clamped < 0.85 { "#fbbf24" } else { "#22d3ee" };
+        let _ = write!(
+            bars,
+            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bw:.1}\" height=\"{h:.1}\" fill=\"{fill}\" rx=\"2\"><title>L{layer_idx}: CKA={cka:.4}</title></rect>"
+        );
+        if n <= 32 || i.is_multiple_of(2) {
+            let lx = pad_l + (i as f64) * step + step * 0.5;
+            let ly = height - 10.0;
+            let _ = write!(
+                labels,
+                "<text x=\"{lx:.1}\" y=\"{ly:.1}\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"10\">L{layer_idx}</text>"
+            );
+        }
+    }
+    format!(
+        "<div class=\"subcard\"><h3>Per-Layer Linear CKA Representation Similarity</h3>\
+        <svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Per-Layer Linear CKA\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">1.00</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.00</text>\
+        {bars}{labels}\
+        </svg></div>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
 /// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Model Diff Card.
 pub fn render_html_diff_card(
     report: &DiffReport,
@@ -339,7 +398,7 @@ pub fn render_html_diff_card(
         };
         let _ = write!(
             tensor_rows,
-            "<tr data-group=\"{grp}\" data-name=\"{name_lc}\" data-spec=\"{spec:.12}\" data-frob=\"{frob:.12}\" data-sr=\"{sr:.12}\" data-top1=\"{t1:.12}\">\
+            "<tr data-group=\"{grp}\" data-name=\"{name_lc}\" data-spec=\"{spec:.12}\" data-frob=\"{frob:.12}\" data-sr=\"{sr:.12}\" data-top1=\"{t1:.12}\" data-intr=\"{intr_num:.12}\">\
             <td class=\"mono\">{name}</td>\
             <td>{layer}</td>\
             <td><span class=\"pill\">{grp}</span></td>\
@@ -350,6 +409,7 @@ pub fn render_html_diff_card(
             <td class=\"num\">{t1:.4}</td>\
             <td class=\"num\">{t3:.4}</td>\
             <td class=\"num\">{sr:.3}</td>\
+            <td class=\"num\">{intr}</td>\
             <td class=\"mono\">{svals}</td>\
             <td class=\"num\">{cos}</td>\
             </tr>",
@@ -364,6 +424,8 @@ pub fn render_html_diff_card(
             t1 = t.top1_energy_ratio,
             t3 = t.top3_energy_ratio,
             sr = t.stable_rank,
+            intr_num = t.intruder_score.unwrap_or(-1.0),
+            intr = fmt_opt_f64(t.intruder_score, 4),
             svals = escape_html(&svals_str),
             cos = fmt_opt_f64(t.cosine_similarity, 6),
         );
@@ -576,14 +638,30 @@ pub fn render_html_diff_card(
                 pvg.num_rollouts,
             );
         }
+        if let Some(ref cka) = mech.representation_drift {
+            let status = if cka.passed { "PASS" } else { "FAIL" };
+            let _ = write!(
+                cards,
+                "<div class=\"kpi\"><div class=\"kpi-label\">Linear CKA Drift ({status})</div><div class=\"kpi-val\">{:.4}</div><div class=\"muted\">min: {:.4} (L{}) | sub: {:.3} | n={}</div></div>",
+                cka.mean_linear_cka,
+                cka.min_linear_cka,
+                cka.min_cka_layer,
+                cka.mean_subspace_similarity,
+                cka.num_prompts,
+            );
+        }
         if !cards.is_empty() {
             let igs_svg = mech
                 .fisher_rao_igs
                 .as_ref()
                 .map_or_else(String::new, |i| render_igs_layer_svg(&i.per_layer_igs));
+            let cka_svg = mech
+                .representation_drift
+                .as_ref()
+                .map_or_else(String::new, |c| render_cka_layer_svg(&c.layer_cka));
             let _ = write!(
                 mech_panel,
-                "<div class=\"panel\"><h2>White-Box Mechanistic &amp; Curvature Audits</h2><div class=\"kpis\">{cards}</div>{igs_svg}</div>"
+                "<div class=\"panel\"><h2>White-Box Mechanistic &amp; Curvature Audits</h2><div class=\"kpis\">{cards}</div>{igs_svg}{cka_svg}</div>"
             );
         }
     }
@@ -668,6 +746,7 @@ th:hover {{ color: #e2e8f0; }}\n\
     <div class=\"kpi\"><div class=\"kpi-label\">Min Stable Rank</div><div class=\"kpi-val\">{min_sr:.3}</div></div>\n\
     <div class=\"kpi\"><div class=\"kpi-label\">Max Top-1 Energy Ratio</div><div class=\"kpi-val\">{max_t1:.4}</div></div>\n\
     <div class=\"kpi\"><div class=\"kpi-label\">Mean Top-3 Energy Ratio</div><div class=\"kpi-val\">{mean_t3:.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Max Intruder Score</div><div class=\"kpi-val\">{max_intr}</div></div>\n\
     <div class=\"kpi\"><div class=\"kpi-label\">Tensors Audited</div><div class=\"kpi-val\">{t_count}</div></div>\n\
   </div>\n\
   <div class=\"charts\">\n\
@@ -689,6 +768,7 @@ th:hover {{ color: #e2e8f0; }}\n\
         <option value=\"frob\">Sort: Frobenius Norm (desc)</option>\n\
         <option value=\"sr\">Sort: Stable Rank (asc)</option>\n\
         <option value=\"top1\">Sort: Top-1 Energy (desc)</option>\n\
+        <option value=\"intr\">Sort: Intruder Score (desc)</option>\n\
       </select>\n\
       <button id=\"dlJson\" type=\"button\">Download JSON</button>\n\
     </div>\n\
@@ -697,8 +777,8 @@ th:hover {{ color: #e2e8f0; }}\n\
         <thead><tr>\n\
           <th>Tensor</th><th>Layer</th><th>Group</th><th>Shape</th>\n\
           <th>||dW||_F</th><th>Rel ||dW||_F</th><th>||dW||_2</th>\n\
-          <th>Top-1</th><th>Top-3</th><th>Stable Rank</th><th>Singular Values</th><th>Cosine</th>\n\
-        </tr></thead>\n\
+          <th>Top-1</th><th>Top-3</th><th>Stable Rank</th><th>Intruder</th><th>Singular Values</th><th>Cosine</th>\n\
+        </tr></thead>\n\\
         <tbody>{tensor_rows}</tbody>\n\
       </table>\n\
     </div>\n\
@@ -720,6 +800,7 @@ th:hover {{ color: #e2e8f0; }}\n\
       if (mode === 'frob') return parseFloat(b.dataset.frob) - parseFloat(a.dataset.frob);\n\
       if (mode === 'sr') return parseFloat(a.dataset.sr) - parseFloat(b.dataset.sr);\n\
       if (mode === 'top1') return parseFloat(b.dataset.top1) - parseFloat(a.dataset.top1);\n\
+      if (mode === 'intr') return parseFloat(b.dataset.intr) - parseFloat(a.dataset.intr);\n\
       return parseFloat(b.dataset.spec) - parseFloat(a.dataset.spec);\n\
     }});\n\
     rows.forEach(function(r) {{\n\
@@ -755,9 +836,386 @@ th:hover {{ color: #e2e8f0; }}\n\
         min_sr = report.summary.min_stable_rank,
         max_t1 = report.summary.max_top1_energy_ratio,
         mean_t3 = report.summary.mean_top3_energy_ratio,
+        max_intr = fmt_opt_f64(report.summary.max_intruder_score, 4),
         t_count = report.summary.tensor_count,
         gqa_cnt = report.gmt_hybrid.gqa_layer_count,
     )
+}
+
+/// Render a human-readable ASCII terminal summary of a `DiffReport`.
+pub fn render_terminal_summary(report: &DiffReport) -> String {
+    let mut out = String::new();
+    let gate_tag = if report.gate.passed { "PASS" } else { "FAIL" };
+    let _ = writeln!(out, "=== schlieren weight-diff summary [{gate_tag}] ===");
+    let _ = writeln!(
+        out,
+        "Mode: {} | Family: {} ({} layers, hidden={})",
+        report.mode,
+        report.architecture.model_family,
+        report.architecture.num_layers,
+        report.architecture.hidden_dim
+    );
+    if let Some(ref base) = report.base_path {
+        let _ = writeln!(out, "Base:      {base}");
+    }
+    let _ = writeln!(out, "Candidate: {}", report.candidate_path);
+    let _ = writeln!(
+        out,
+        "Global:    ||dW||_F={:.6}  max ||dW||_2={:.6}  min_sr={:.3}  max_top1={:.4}  max_intruder={}",
+        report.summary.global_frobenius_norm,
+        report.summary.max_spectral_norm,
+        report.summary.min_stable_rank,
+        report.summary.max_top1_energy_ratio,
+        fmt_opt_f64(report.summary.max_intruder_score, 4),
+    );
+    if !report.gate.violations.is_empty() {
+        let _ = writeln!(out, "Violations:");
+        for v in &report.gate.violations {
+            let _ = writeln!(out, "  - {v}");
+        }
+    }
+    if let Some(ref mech) = report.mechanistic {
+        let _ = writeln!(out, "Mechanistic Audits:");
+        if let Some(ref igs) = mech.fisher_rao_igs {
+            let _ = writeln!(
+                out,
+                "  Fisher-Rao IGS [{}]: {:.6} (passed={})",
+                igs.curvature_mode.as_deref().unwrap_or("diag"),
+                igs.igs_value,
+                igs.passed
+            );
+        }
+        if let Some(ref cc) = mech.delta_crosscoder {
+            let _ = writeln!(
+                out,
+                "  Delta-Crosscoder: decoupled_novel={:.4} (novel={}, filtered={}, passed={})",
+                cc.decoupled_novel_ratio,
+                cc.novel_candidate_features,
+                cc.mneme_filtered_shrinkage_count,
+                cc.passed
+            );
+        }
+        if let Some(ref eap) = mech.eap_ig {
+            let _ = writeln!(
+                out,
+                "  EAP-IG ({}-step): CPR={:.4} (edges {}/{}, passed={})",
+                eap.ig_steps,
+                eap.circuit_performance_ratio,
+                eap.preserved_edges,
+                eap.total_edges,
+                eap.passed
+            );
+        }
+        if let Some(ref cka) = mech.representation_drift {
+            let _ = writeln!(
+                out,
+                "  Linear CKA: mean={:.4} min={:.4} (L{}, passed={})",
+                cka.mean_linear_cka, cka.min_linear_cka, cka.min_cka_layer, cka.passed
+            );
+        }
+    }
+    let _ = writeln!(out, "Top Tensors by Spectral Norm:");
+    let _ = writeln!(
+        out,
+        "  {:<46} {:>10} {:>10} {:>7} {:>8}",
+        "Tensor", "||dW||_2", "||dW||_F", "SR", "Intruder"
+    );
+    for t in report.tensors.iter().take(10) {
+        let name = if t.name.len() > 46 {
+            format!("...{}", &t.name[t.name.len() - 43..])
+        } else {
+            t.name.clone()
+        };
+        let _ = writeln!(
+            out,
+            "  {:<46} {:>10.6} {:>10.6} {:>7.2} {:>8}",
+            name,
+            t.spectral_norm,
+            t.frobenius_norm,
+            t.stable_rank,
+            fmt_opt_f64(t.intruder_score, 4)
+        );
+    }
+    out
+}
+
+fn render_trajectory_norm_svg(report: &TrajectoryReport) -> String {
+    if report.steps.is_empty() {
+        return "<p class=\"muted\">No trajectory steps.</p>".to_string();
+    }
+    let width = 760.0_f64;
+    let height = 240.0_f64;
+    let pad_l = 56.0_f64;
+    let pad_r = 18.0_f64;
+    let pad_t = 20.0_f64;
+    let pad_b = 34.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+    let max_val = report
+        .steps
+        .iter()
+        .map(|s| s.cumulative_frobenius_norm.max(s.step_frobenius_norm))
+        .fold(0.0_f64, f64::max)
+        .max(1e-9);
+    let n = report.steps.len();
+
+    let x_for = |i: usize| -> f64 {
+        if n <= 1 {
+            pad_l + plot_w * 0.5
+        } else {
+            pad_l + (i as f64 / (n - 1) as f64) * plot_w
+        }
+    };
+    let y_for = |v: f64| -> f64 { pad_t + plot_h - (v / max_val) * plot_h };
+
+    let mut cum_pts = String::new();
+    let mut step_pts = String::new();
+    let mut dots = String::new();
+    let mut labels = String::new();
+    for (i, s) in report.steps.iter().enumerate() {
+        let x = x_for(i);
+        let yc = y_for(s.cumulative_frobenius_norm);
+        let ys = y_for(s.step_frobenius_norm);
+        let _ = write!(cum_pts, "{x:.1},{yc:.1} ");
+        let _ = write!(step_pts, "{x:.1},{ys:.1} ");
+        let _ = write!(
+            dots,
+            "<circle cx=\"{x:.1}\" cy=\"{yc:.1}\" r=\"3.5\" fill=\"#22d3ee\"><title>Step {}: cum={:.4}</title></circle>\
+             <circle cx=\"{x:.1}\" cy=\"{ys:.1}\" r=\"3\" fill=\"#a855f7\"><title>Step {}: delta={:.4}</title></circle>",
+            s.step_index, s.cumulative_frobenius_norm, s.step_index, s.step_frobenius_norm
+        );
+        let _ = write!(
+            labels,
+            "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"10\">S{}</text>",
+            height - 10.0,
+            s.step_index
+        );
+    }
+
+    format!(
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Trajectory Cumulative vs Step Norms\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_val:.4}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.0000</text>\
+        <polyline fill=\"none\" stroke=\"#22d3ee\" stroke-width=\"2.2\" points=\"{cum_pts}\"/>\
+        <polyline fill=\"none\" stroke=\"#a855f7\" stroke-width=\"2\" stroke-dasharray=\"5 3\" points=\"{step_pts}\"/>\
+        {dots}{labels}\
+        <text x=\"{x_end:.1}\" y=\"16\" text-anchor=\"end\" fill=\"#94a3b8\" font-size=\"10\">cyan=cumulative ||dW||_F  purple=step ||dW_t||_F</text>\
+        </svg>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
+fn render_trajectory_layers_svg(report: &TrajectoryReport) -> String {
+    if report.layer_cumulative_frobenius.is_empty() || report.steps.is_empty() {
+        return "<p class=\"muted\">No per-layer trajectory curves recorded.</p>".to_string();
+    }
+    let width = 760.0_f64;
+    let height = 240.0_f64;
+    let pad_l = 56.0_f64;
+    let pad_r = 18.0_f64;
+    let pad_t = 20.0_f64;
+    let pad_b = 34.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+    let max_val = report
+        .layer_cumulative_frobenius
+        .values()
+        .flatten()
+        .copied()
+        .fold(0.0_f64, f64::max)
+        .max(1e-9);
+    let palette = [
+        "#22d3ee", "#34d399", "#fbbf24", "#f472b6", "#a855f7", "#38bdf8",
+    ];
+
+    let mut lines = String::new();
+    for (idx, (&layer_idx, series)) in report
+        .layer_cumulative_frobenius
+        .iter()
+        .take(12)
+        .enumerate()
+    {
+        let color = palette[idx % palette.len()];
+        let n = series.len();
+        let mut pts = String::new();
+        for (i, &val) in series.iter().enumerate() {
+            let x = if n <= 1 {
+                pad_l + plot_w * 0.5
+            } else {
+                pad_l + (i as f64 / (n - 1) as f64) * plot_w
+            };
+            let y = pad_t + plot_h - (val / max_val) * plot_h;
+            let _ = write!(pts, "{x:.1},{y:.1} ");
+        }
+        let _ = write!(
+            lines,
+            "<polyline fill=\"none\" stroke=\"{color}\" stroke-width=\"1.8\" points=\"{pts}\"><title>Layer {layer_idx}</title></polyline>"
+        );
+    }
+
+    format!(
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Layer Cumulative Drift Curves\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_val:.4}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.0000</text>\
+        {lines}\
+        </svg>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
+/// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Trajectory Card.
+pub fn render_html_trajectory_card(report: &TrajectoryReport) -> String {
+    let badge = if report.passed {
+        "<span class=\"badge badge-pass\">TRAJECTORY PASS</span>"
+    } else {
+        "<span class=\"badge badge-fail\">TRAJECTORY FAIL</span>"
+    };
+    let raw_json = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
+    let safe_json = escape_json_for_html_script(&raw_json);
+    let norm_svg = render_trajectory_norm_svg(report);
+    let layer_svg = render_trajectory_layers_svg(report);
+
+    let mut step_rows = String::new();
+    for s in &report.steps {
+        let status = if s.gate.passed { "PASS" } else { "FAIL" };
+        let _ = write!(
+            step_rows,
+            "<tr><td>S{}</td><td class=\"mono\">{}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.3}</td><td class=\"num\">{}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{}</td><td class=\"mono\">{}</td><td>{}</td></tr>",
+            s.step_index,
+            escape_html(&s.checkpoint_path),
+            s.cumulative_frobenius_norm,
+            s.cumulative_max_spectral_norm,
+            s.cumulative_min_stable_rank,
+            fmt_opt_f64(s.cumulative_max_intruder_score, 4),
+            s.step_frobenius_norm,
+            s.step_max_spectral_norm,
+            fmt_opt_f64(s.step_alignment_cosine, 4),
+            escape_html(&s.top_hotspot_tensor),
+            status,
+        );
+    }
+
+    let hotspot_pills: String = report
+        .hotspot_tensors
+        .iter()
+        .map(|h| format!("<span class=\"pill mono\">{}</span>", escape_html(h)))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    format!(
+        "<!DOCTYPE html>\n\
+<html lang=\"en\">\n\
+<head>\n\
+<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>schlieren Trajectory Card - {base}</title>\n\
+<style>\n\
+:root {{ color-scheme: dark; --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #22d3ee; }}\n\
+* {{ box-sizing: border-box; }}\n\
+body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }}\n\
+.wrap {{ max-width: 1280px; margin: 0 auto; padding: 24px; }}\n\
+.hero {{ background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }}\n\
+.hero-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}\n\
+.brand {{ font-size: 22px; font-weight: 700; color: #f8fafc; }} .brand span {{ color: var(--accent); }}\n\
+.badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
+.badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
+.badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
+.kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}\n\
+.kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}\n\
+.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }}\n\
+.panel h2 {{ margin: 0 0 12px 0; font-size: 15px; }}\n\
+.chart-svg {{ width: 100%; height: auto; display: block; }}\n\
+.table-wrap {{ overflow-x: auto; }}\n\
+table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}\n\
+th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}\n\
+th {{ color: var(--muted); font-weight: 600; }}\n\
+.num {{ text-align: right; font-variant-numeric: tabular-nums; }}\n\
+.mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}\n\
+.pill {{ display: inline-block; background: #1e293b; color: #cbd5e1; padding: 3px 8px; border-radius: 999px; font-size: 11px; margin: 2px; }}\n\
+button {{ cursor: pointer; background: #082f49; color: var(--text); border: 1px solid #0284c7; border-radius: 6px; padding: 7px 10px; font-size: 13px; }}\n\
+.muted {{ color: var(--muted); font-size: 13px; }}\n\
+</style>\n\
+</head>\n\
+<body>\n\
+<div class=\"wrap\">\n\
+  <div class=\"hero\">\n\
+    <div class=\"hero-top\">\n\
+      <div class=\"brand\"><span>schlieren</span> Trajectory Card</div>\n\
+      <div>{badge}</div>\n\
+    </div>\n\
+    <p class=\"muted\">Base: <span class=\"mono\">{base}</span> | Family: {family} ({layers} layers) | Checkpoints: {ckpts}</p>\n\
+  </div>\n\
+  <div class=\"kpis\">\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Path Tortuosity</div><div class=\"kpi-val\">{tort:.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Total Path Length</div><div class=\"kpi-val\">{path_len:.6}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Net Displacement</div><div class=\"kpi-val\">{net_disp:.6}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Mean Step Alignment</div><div class=\"kpi-val\">{mean_align}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Shared Tensors</div><div class=\"kpi-val\">{shared}</div></div>\n\
+  </div>\n\
+  <div class=\"charts\">\n\
+    <div class=\"panel\"><h2>Cumulative vs. Step Frobenius Drift</h2>{norm_svg}</div>\n\
+    <div class=\"panel\"><h2>Per-Layer Cumulative Frobenius Curves</h2>{layer_svg}</div>\n\
+  </div>\n\
+  <div class=\"panel\">\n\
+    <h2>Step-by-Step Checkpoint Geometry</h2>\n\
+    <div style=\"margin-bottom:10px\"><button id=\"dlTrajJson\" type=\"button\">Download Trajectory JSON</button></div>\n\
+    <div class=\"table-wrap\"><table><thead><tr>\n\
+      <th>Step</th><th>Checkpoint</th><th>Cum ||dW||_F</th><th>Cum ||dW||_2</th><th>Min SR</th><th>Intruder</th><th>Step ||dW||_F</th><th>Step ||dW||_2</th><th>Step Align Cos</th><th>Top Hotspot</th><th>Gate</th>\n\
+    </tr></thead><tbody>{step_rows}</tbody></table></div>\n\
+  </div>\n\
+  <div class=\"panel\"><h2>Final Hotspot Tensors</h2><div>{hotspot_pills}</div></div>\n\
+</div>\n\
+<script id=\"schlieren-traj-data\" type=\"application/json\">{safe_json}</script>\n\
+<script>\n\
+(function(){{\n\
+  document.getElementById('dlTrajJson').addEventListener('click', function() {{\n\
+    var txt = document.getElementById('schlieren-traj-data').textContent;\n\
+    var blob = new Blob([txt], {{ type: 'application/json' }});\n\
+    var a = document.createElement('a');\n\
+    a.href = URL.createObjectURL(blob);\n\
+    a.download = 'schlieren-trajectory.json';\n\
+    a.click();\n\
+  }});\n\
+}})();\n\
+</script>\n\
+</body>\n\
+</html>\n",
+        base = escape_html(&report.base_path),
+        family = escape_html(&report.architecture.model_family),
+        layers = report.architecture.num_layers,
+        ckpts = report.checkpoint_paths.len(),
+        tort = report.tortuosity,
+        path_len = report.total_path_length,
+        net_disp = report.net_displacement,
+        mean_align = fmt_opt_f64(report.mean_step_alignment, 4),
+        shared = report.shared_tensor_count,
+    )
+}
+
+/// Write a standalone HTML5 Trajectory Card to `out_path`.
+pub fn write_html_trajectory_card(
+    report: &TrajectoryReport,
+    out_path: &Path,
+) -> Result<PathBuf, SchlierenError> {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let html = render_html_trajectory_card(report);
+    fs::write(out_path, html.as_bytes())?;
+    Ok(out_path.to_path_buf())
 }
 
 /// Write a standalone HTML5 Model Diff Card to `out_path`.
@@ -816,6 +1274,7 @@ mod tests {
                 min_stable_rank: 1.56,
                 base_only_count: 0,
                 candidate_only_count: 0,
+                max_intruder_score: Some(0.18),
             },
             gate: GateVerdict {
                 passed: true,
@@ -867,6 +1326,7 @@ mod tests {
                 top3_energy_ratio: 1.0,
                 stable_rank: 1.56,
                 cosine_similarity: None,
+                intruder_score: Some(0.18),
             }],
             base_only_tensors: Vec::new(),
             candidate_only_tensors: Vec::new(),
@@ -878,6 +1338,16 @@ mod tests {
                     damping: 1e-6,
                     anchor_dataset: "lmsys_pile_ood".to_string(),
                     curvature_mode: Some("kfac".to_string()),
+                    passed: true,
+                }),
+                representation_drift: Some(schlieren_core::RepresentationDriftResult {
+                    mean_linear_cka: 0.96,
+                    min_linear_cka: 0.94,
+                    min_cka_layer: 0,
+                    mean_subspace_similarity: 0.95,
+                    layer_cka: [(0, 0.94)].into_iter().collect(),
+                    num_prompts: 8,
+                    min_cka_threshold: 0.85,
                     passed: true,
                 }),
                 ..Default::default()
@@ -899,5 +1369,79 @@ mod tests {
         assert!(html.contains("Per-Layer Fisher-Rao IGS"));
         assert!(html.contains("MoE Router"));
         assert!(html.contains("DoRA Direction"));
+        assert!(html.contains("Linear CKA Drift"));
+        assert!(html.contains("Max Intruder Score"));
+
+        let summary_txt = render_terminal_summary(&rep);
+        assert!(summary_txt.is_ascii());
+        assert!(summary_txt.contains("[PASS]"));
+        assert!(summary_txt.contains("max_intruder=0.1800"));
+    }
+
+    #[test]
+    fn trajectory_card_is_zero_cdn_ascii_and_xss_safe() {
+        let rep = TrajectoryReport {
+            schema: schlieren_core::TRAJECTORY_REPORT_SCHEMA.to_string(),
+            base_path: "/tmp/<script>alert(1)</script>/base".to_string(),
+            checkpoint_paths: vec![
+                "/tmp/base".to_string(),
+                "/tmp/step1".to_string(),
+                "/tmp/step2".to_string(),
+            ],
+            architecture: sample_report().architecture,
+            shared_tensor_count: 2,
+            total_path_length: 0.5,
+            net_displacement: 0.4,
+            tortuosity: 1.25,
+            mean_step_alignment: Some(0.92),
+            steps: vec![
+                schlieren_core::TrajectoryStepMetric {
+                    step_index: 1,
+                    checkpoint_path: "/tmp/step1".to_string(),
+                    cumulative_frobenius_norm: 0.2,
+                    cumulative_max_spectral_norm: 0.15,
+                    cumulative_min_stable_rank: 1.5,
+                    cumulative_max_intruder_score: Some(0.1),
+                    step_frobenius_norm: 0.2,
+                    step_max_spectral_norm: 0.15,
+                    step_alignment_cosine: None,
+                    top_hotspot_tensor: "model.layers.0.self_attn.q_proj.weight".to_string(),
+                    top_hotspot_spectral_norm: 0.15,
+                    gate: GateVerdict {
+                        passed: true,
+                        violations: Vec::new(),
+                    },
+                },
+                schlieren_core::TrajectoryStepMetric {
+                    step_index: 2,
+                    checkpoint_path: "/tmp/step2".to_string(),
+                    cumulative_frobenius_norm: 0.4,
+                    cumulative_max_spectral_norm: 0.3,
+                    cumulative_min_stable_rank: 1.6,
+                    cumulative_max_intruder_score: Some(0.14),
+                    step_frobenius_norm: 0.3,
+                    step_max_spectral_norm: 0.25,
+                    step_alignment_cosine: Some(0.92),
+                    top_hotspot_tensor: "model.layers.0.self_attn.q_proj.weight".to_string(),
+                    top_hotspot_spectral_norm: 0.3,
+                    gate: GateVerdict {
+                        passed: true,
+                        violations: Vec::new(),
+                    },
+                },
+            ],
+            layer_cumulative_frobenius: [(0, vec![0.2, 0.4])].into_iter().collect(),
+            hotspot_tensors: vec!["model.layers.0.self_attn.q_proj.weight".to_string()],
+            passed: true,
+        };
+        let html = render_html_trajectory_card(&rep);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.is_ascii());
+        assert!(!html.contains("http://"));
+        assert!(!html.contains("https://"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("Trajectory Card"));
+        assert!(html.contains("polyline"));
     }
 }

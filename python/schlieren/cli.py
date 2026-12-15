@@ -9,13 +9,17 @@ from pathlib import Path
 from typing import Any
 
 from schlieren import (
+    analyze_trajectory,
     diff_checkpoints,
     inspect_artifact,
     inspect_hf_header,
     load_anchor_probes,
     merge_mechanistic_audit,
     render_html_card,
+    render_html_trajectory_card,
+    render_terminal_summary,
     sign_attestation,
+    verify_lora_merge,
 )
 
 
@@ -98,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     p_diff.add_argument("--html", dest="html_out")
     p_diff.add_argument("--top-k", type=int, default=3)
     p_diff.add_argument("--max-spectral-norm", type=float)
+    p_diff.add_argument("--summary", action="store_true")
 
     p_insp = sub.add_parser("inspect", help="Inspect standalone LoRA, TinyLoRA, or checkpoint")
     p_insp.add_argument("path")
@@ -105,6 +110,21 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--html", dest="html_out")
     p_insp.add_argument("--top-k", type=int, default=3)
     p_insp.add_argument("--max-spectral-norm", type=float)
+    p_insp.add_argument("--summary", action="store_true")
+
+    p_traj = sub.add_parser("trajectory", help="Analyze multi-step checkpoint trajectories")
+    p_traj.add_argument("checkpoints", nargs="+")
+    p_traj.add_argument("--json", dest="json_out")
+    p_traj.add_argument("--html", dest="html_out")
+    p_traj.add_argument("--top-k", type=int, default=3)
+    p_traj.add_argument("--max-spectral-norm", type=float)
+
+    p_vm = sub.add_parser("verify-merge", help="Verify W_merged == W_base + scale * B @ A")
+    p_vm.add_argument("--base", required=True)
+    p_vm.add_argument("--adapter", required=True)
+    p_vm.add_argument("--merged", required=True)
+    p_vm.add_argument("--tolerance", type=float, default=1e-3)
+    p_vm.add_argument("--json", dest="json_out")
 
     p_merge = sub.add_parser("merge-audit", help="Attach GPU mechanistic audit JSON to a diff")
     p_merge.add_argument("--report", required=True)
@@ -143,6 +163,35 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(txt)
         return 0
 
+    if args.cmd == "trajectory":
+        traj = analyze_trajectory(
+            args.checkpoints,
+            top_k=args.top_k,
+            max_spectral_norm=args.max_spectral_norm,
+        )
+        txt = json.dumps(traj, indent=2) + "\n"
+        if args.json_out:
+            Path(args.json_out).write_text(txt, encoding="utf-8")
+        if args.html_out:
+            Path(args.html_out).write_text(render_html_trajectory_card(traj), encoding="utf-8")
+        if not args.json_out:
+            sys.stdout.write(txt)
+        return 0 if traj["passed"] else 2
+
+    if args.cmd == "verify-merge":
+        vm = verify_lora_merge(
+            args.base,
+            args.adapter,
+            args.merged,
+            tolerance=args.tolerance,
+        )
+        txt = json.dumps(vm, indent=2) + "\n"
+        if args.json_out:
+            Path(args.json_out).write_text(txt, encoding="utf-8")
+        else:
+            sys.stdout.write(txt)
+        return 0 if vm["passed"] else 2
+
     att: dict[str, Any] | None = None
     if args.cmd == "diff":
         rep = diff_checkpoints(
@@ -178,7 +227,9 @@ def main(argv: list[str] | None = None) -> int:
         Path(json_out).write_text(rep_text, encoding="utf-8")
     if args.html_out:
         Path(args.html_out).write_text(render_html_card(rep, attestation=att), encoding="utf-8")
-    if not json_out:
+    if getattr(args, "summary", False):
+        sys.stdout.write(render_terminal_summary(rep))
+    elif not json_out:
         sys.stdout.write(rep_text)
     return 0 if rep["gate"]["passed"] else 2
 

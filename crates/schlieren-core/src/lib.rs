@@ -14,8 +14,10 @@ pub mod attestation;
 pub mod diff;
 pub mod dtype;
 pub mod error;
+pub mod gguf_io;
 pub mod linalg;
 pub mod safetensors_io;
+pub mod trajectory;
 
 pub use arch::{
     ArchitectureProfile, LayerGroupSpec, all_arch_presets, detect_architecture, get_arch_preset,
@@ -33,16 +35,24 @@ pub use diff::{
     ContrastiveLogitResult, DIFF_REPORT_SCHEMA, DeltaCrosscoderResult, DiffConfig, DiffReport,
     DiffSummary, DoraLayerMetric, EapIgResult, FisherRaoIgsResult, GateVerdict,
     GatedDeltaNetGramMetric, GatedQSplitMetric, GemmaKEqVLayerStatus, GmtHybridReport,
-    GqaHeadMetric, LayerSummary, MechanisticAuditReport, MoeRouterMetric, PvgRedTeamResult,
-    TensorDiffMetric, attach_mechanistic_audit, diff_checkpoints, inspect_artifact,
+    GqaHeadMetric, LayerSummary, MERGE_VERIFY_SCHEMA, MechanisticAuditReport,
+    MergeVerificationReport, MoeRouterMetric, PvgRedTeamResult, RepresentationDriftResult,
+    TensorDiffMetric, TensorMergeMismatch, attach_mechanistic_audit, diff_checkpoints,
+    inspect_artifact, verify_lora_merge,
 };
 pub use dtype::{bf16_to_f64, decode_tensor_f64, f8_e4m3_to_f64, f8_e5m2_to_f64, f16_to_f64};
 pub use error::SchlierenError;
+pub use gguf_io::{GgmlType, GgufFile, GgufMetadata, GgufTensorInfo, decode_gguf_bytes};
 pub use linalg::{
     SvdSummary, bilinear_qk_gram_drift, cosine_similarity, exact_lora_svd, frobenius_norm,
+    intruder_dimension_score, intruder_dimension_score_from_u, jacobi_symmetric_eigenpairs,
     jacobi_symmetric_eigenvalues, orthogonal_gram_drift, thin_qr, top_k_singular_values_dense,
+    top_left_singular_vector, top_left_singular_vector_lora,
 };
 pub use safetensors_io::{
     CheckpointIndex, CheckpointKind, CheckpointReader, LoraConfig, MmapShard, TinyLoraPayload,
     blake3_file_hex, blake3_hex, digest_artifact_path,
+};
+pub use trajectory::{
+    TRAJECTORY_REPORT_SCHEMA, TrajectoryReport, TrajectoryStepMetric, analyze_trajectory,
 };

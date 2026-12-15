@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dtype::decode_tensor_f64;
 use crate::error::SchlierenError;
+use crate::gguf_io::GgufFile;
 
 /// Compute lowercase 64-char hex BLAKE3 digest of an in-memory byte slice.
 pub fn blake3_hex(data: &[u8]) -> String {
@@ -115,6 +116,8 @@ pub enum CheckpointKind {
     LoraAdapter,
     /// TinyLoRA scalar-vector adapter (`tinylora.json`).
     TinyLora,
+    /// Pure-Rust memory-mapped GGUF v2/v3 file (`.gguf`).
+    GgufFile,
 }
 
 /// Parsed TinyLoRA vector payload from `tinylora.json`.
@@ -209,6 +212,9 @@ impl CheckpointIndex {
     /// Discover and index a `safetensors` file, checkpoint directory, or LoRA adapter directory.
     pub fn open(path: &Path) -> Result<Self, SchlierenError> {
         if path.is_file() {
+            if path.extension().and_then(|e| e.to_str()) == Some("gguf") {
+                return Self::from_gguf(path.to_path_buf(), path);
+            }
             let is_lora = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -341,16 +347,25 @@ impl CheckpointIndex {
         }
 
         let mut discovered = Vec::new();
+        let mut discovered_gguf = Vec::new();
         for entry in fs::read_dir(path)? {
             let p = entry?.path();
-            if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("safetensors") {
-                discovered.push(p);
+            if p.is_file() {
+                match p.extension().and_then(|e| e.to_str()) {
+                    Some("safetensors") => discovered.push(p),
+                    Some("gguf") => discovered_gguf.push(p),
+                    _ => {}
+                }
             }
         }
         discovered.sort();
+        discovered_gguf.sort();
         if discovered.is_empty() {
+            if let Some(gguf_path) = discovered_gguf.into_iter().next() {
+                return Self::from_gguf(path.to_path_buf(), &gguf_path);
+            }
             return Err(SchlierenError::NotFound(format!(
-                "no .safetensors files found in {}",
+                "no .safetensors or .gguf files found in {}",
                 path.display()
             )));
         }
@@ -367,6 +382,26 @@ impl CheckpointIndex {
             discovered,
             None,
         )
+    }
+
+    fn from_gguf(root_path: PathBuf, gguf_path: &Path) -> Result<Self, SchlierenError> {
+        let gguf = GgufFile::open(gguf_path)?;
+        let mut tensor_to_shard = BTreeMap::new();
+        let mut tensor_shapes = BTreeMap::new();
+        for (name, info) in &gguf.tensors {
+            tensor_shapes.insert(name.clone(), info.shape.clone());
+            tensor_to_shard.insert(name.clone(), gguf_path.to_path_buf());
+        }
+        Ok(Self {
+            root_path,
+            kind: CheckpointKind::GgufFile,
+            config_json: gguf.metadata.config_json,
+            lora_config: None,
+            tinylora: None,
+            tensor_to_shard,
+            tensor_shapes,
+            shard_paths: vec![gguf_path.to_path_buf()],
+        })
     }
 
     fn from_shards(
@@ -422,14 +457,16 @@ impl CheckpointIndex {
         CheckpointReader {
             index: self,
             active_shard: None,
+            active_gguf: None,
         }
     }
 }
 
-/// Streaming tensor reader holding at most one active `MmapShard`.
+/// Streaming tensor reader holding at most one active `MmapShard` or `GgufFile`.
 pub struct CheckpointReader<'a> {
     index: &'a CheckpointIndex,
     active_shard: Option<(PathBuf, MmapShard)>,
+    active_gguf: Option<(PathBuf, GgufFile)>,
 }
 
 impl<'a> CheckpointReader<'a> {
@@ -444,6 +481,25 @@ impl<'a> CheckpointReader<'a> {
             .get(name)
             .ok_or_else(|| SchlierenError::NotFound(format!("missing tensor '{name}'")))?;
 
+        if self.index.kind == CheckpointKind::GgufFile {
+            self.active_shard = None;
+            let needs_open = self
+                .active_gguf
+                .as_ref()
+                .is_none_or(|(cached, _)| cached != shard_path);
+            if needs_open {
+                self.active_gguf = None;
+                let gguf = GgufFile::open(shard_path)?;
+                self.active_gguf = Some((shard_path.clone(), gguf));
+            }
+            let (_, gguf) = self
+                .active_gguf
+                .as_ref()
+                .expect("active gguf just populated");
+            return gguf.read_tensor_f64(name);
+        }
+
+        self.active_gguf = None;
         let needs_open = self
             .active_shard
             .as_ref()

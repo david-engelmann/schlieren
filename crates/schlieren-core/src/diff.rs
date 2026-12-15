@@ -7,7 +7,8 @@ use crate::arch::{ArchitectureProfile, detect_architecture, parse_layer_and_modu
 use crate::error::SchlierenError;
 use crate::linalg::{
     SvdSummary, bilinear_qk_gram_drift, cosine_similarity, exact_lora_svd, frobenius_norm,
-    orthogonal_gram_drift, top_k_singular_values_dense,
+    intruder_dimension_score, intruder_dimension_score_from_u, matmul, orthogonal_gram_drift,
+    top_k_singular_values_dense, top_left_singular_vector_lora,
 };
 use crate::safetensors_io::{CheckpointIndex, CheckpointKind};
 
@@ -69,6 +70,9 @@ pub struct TensorDiffMetric {
     pub stable_rank: f64,
     /// Cosine similarity between `W_base` and `W_cand` (`None` for standalone LoRA inspect).
     pub cosine_similarity: Option<f64>,
+    /// Shuttleworth intruder-dimension score `|| (I - U_k U_k^T) u_1(dW) ||_2` in `[0, 1]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intruder_score: Option<f64>,
 }
 
 /// Aggregated metrics per transformer/hybrid layer index.
@@ -312,6 +316,27 @@ pub struct PvgRedTeamResult {
     pub passed: bool,
 }
 
+/// Layerwise Linear CKA & principal-angle representation drift on anchor probes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepresentationDriftResult {
+    /// Mean Linear CKA similarity in `[0, 1]` across evaluated layers (`1.0` = identical geometry).
+    pub mean_linear_cka: f64,
+    /// Minimum Linear CKA similarity across evaluated layers.
+    pub min_linear_cka: f64,
+    /// Layer index attaining `min_linear_cka`.
+    pub min_cka_layer: usize,
+    /// Mean subspace cosine similarity across layers.
+    pub mean_subspace_similarity: f64,
+    /// Per-layer Linear CKA map `layer_idx -> cka`.
+    pub layer_cka: BTreeMap<usize, f64>,
+    /// Number of anchor prompts evaluated.
+    pub num_prompts: usize,
+    /// Configured minimum Linear CKA threshold.
+    pub min_cka_threshold: f64,
+    /// Whether Linear CKA stayed above `min_cka_threshold`.
+    pub passed: bool,
+}
+
 /// Combined white-box GPU/PyTorch mechanistic and curvature audit results.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MechanisticAuditReport {
@@ -330,6 +355,9 @@ pub struct MechanisticAuditReport {
     /// Optional PVG sneaky-prover / Goodhart red-teaming result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pvg_redteam: Option<PvgRedTeamResult>,
+    /// Optional Linear CKA representation drift result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub representation_drift: Option<RepresentationDriftResult>,
 }
 
 impl MechanisticAuditReport {
@@ -373,6 +401,14 @@ impl MechanisticAuditReport {
                 pvg.goodhart_gap, pvg.sneaky_prover_bypass_rate
             ));
         }
+        if let Some(ref cka) = self.representation_drift
+            && !cka.passed
+        {
+            out.push(format!(
+                "representation_drift failed (min_linear_cka={:.4} < {:.4} at layer {})",
+                cka.min_linear_cka, cka.min_cka_threshold, cka.min_cka_layer
+            ));
+        }
         out
     }
 }
@@ -398,6 +434,9 @@ pub struct DiffSummary {
     pub base_only_count: usize,
     /// Number of tensors present only in candidate.
     pub candidate_only_count: usize,
+    /// Maximum Shuttleworth intruder-dimension score across evaluated matrices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_intruder_score: Option<f64>,
 }
 
 /// Threshold gate outcome.
@@ -542,6 +581,7 @@ fn summarize_metrics(
     let mut max_top1 = 0.0_f64;
     let mut top3_vals = Vec::new();
     let mut min_srank: Option<f64> = None;
+    let mut max_intruder: Option<f64> = None;
     let mut total_params = 0_usize;
 
     struct LayerAcc {
@@ -562,6 +602,9 @@ fn summarize_metrics(
             max_top1 = max_top1.max(m.top1_energy_ratio);
             top3_vals.push(m.top3_energy_ratio);
             min_srank = Some(min_srank.map_or(m.stable_rank, |v| v.min(m.stable_rank)));
+        }
+        if let Some(isc) = m.intruder_score {
+            max_intruder = Some(max_intruder.map_or(isc, |v| v.max(isc)));
         }
 
         if let Some(l_idx) = m.layer_index {
@@ -602,6 +645,7 @@ fn summarize_metrics(
         min_stable_rank: min_srank.unwrap_or(0.0),
         base_only_count,
         candidate_only_count,
+        max_intruder_score: max_intruder,
     };
 
     let layers = layer_acc
@@ -775,6 +819,7 @@ fn analyze_lora_diff(
         let layer_group = layer_group_for_index(&arch, layer_index, &module);
 
         let mut rel_frob = None;
+        let mut intruder = None;
         let mut base_row_norms: Option<Vec<f64>> = None;
         if let (Some(base_idx), Some(br)) = (base_opt, base_reader.as_mut())
             && let Some(base_key) = resolve_base_key_for_lora(base_idx, &prefix)
@@ -783,6 +828,15 @@ fn analyze_lora_diff(
             let base_frob = frobenius_norm(&base_vals);
             if base_frob > 1e-18 {
                 rel_frob = Some(svd.frobenius_norm / base_frob);
+            }
+            if base_shape == [m, n]
+                && m >= 2
+                && n >= 2
+                && svd.spectral_norm > 1e-18
+                && m * n <= 25_000_000
+                && let Some(u_delta) = top_left_singular_vector_lora(&b_vals, m, r, &a_vals, n)
+            {
+                intruder = intruder_dimension_score_from_u(&u_delta, &base_vals, m, n, 8);
             }
             if keys.mag.is_some() && base_shape.len() == 2 && base_shape[0] == m {
                 let mut rnorms = Vec::with_capacity(m);
@@ -863,6 +917,7 @@ fn analyze_lora_diff(
             top3_energy_ratio: svd.top3_energy_ratio,
             stable_rank: svd.stable_rank,
             cosine_similarity: None,
+            intruder_score: intruder,
         });
     }
 
@@ -1018,6 +1073,16 @@ fn process_shared_tensor_chunk(
             None
         };
         let cos = cosine_similarity(&b_vals, &c_vals);
+        let intruder = if b_shape.len() == 2
+            && rows >= 2
+            && cols >= 2
+            && svd.spectral_norm > 1e-18
+            && delta.len() <= 25_000_000
+        {
+            intruder_dimension_score(&delta, &b_vals, rows, cols, 8)
+        } else {
+            None
+        };
         let (layer_index, module) = parse_layer_and_module(name);
         let layer_group = layer_group_for_index(arch, layer_index, &module);
 
@@ -1130,6 +1195,7 @@ fn process_shared_tensor_chunk(
                 top3_energy_ratio: svd.top3_energy_ratio,
                 stable_rank: svd.stable_rank,
                 cosine_similarity: Some(cos),
+                intruder_score: intruder,
             },
             deltanet_q,
             deltanet_k,
@@ -1172,6 +1238,7 @@ fn inspect_tinylora(idx: &CheckpointIndex, cfg: &DiffConfig) -> Result<DiffRepor
         top3_energy_ratio: if norm > 0.0 { 1.0 } else { 0.0 },
         stable_rank: if norm > 0.0 { 1.0 } else { 0.0 },
         cosine_similarity: None,
+        intruder_score: None,
     };
     let metrics = vec![metric];
     let (summary, layers) = summarize_metrics(&metrics, 0, 0);
@@ -1456,6 +1523,7 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
             top3_energy_ratio: svd.top3_energy_ratio,
             stable_rank: svd.stable_rank,
             cosine_similarity: None,
+            intruder_score: None,
         });
     }
     metrics.sort_by(|a, b| {
@@ -1489,6 +1557,239 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
         base_only_tensors: Vec::new(),
         candidate_only_tensors: Vec::new(),
         mechanistic: None,
+    })
+}
+
+/// Canonical JSON schema tag for `MergeVerificationReport`.
+pub const MERGE_VERIFY_SCHEMA: &str = "schlieren-merge-verify-v1";
+
+/// Per-tensor mismatch recorded by `verify_lora_merge`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TensorMergeMismatch {
+    /// Target tensor name in the base / merged checkpoint.
+    pub tensor: String,
+    /// Maximum absolute elementwise error `max |W_merged - (W_base + scale * B @ A)|`.
+    pub max_abs_error: f64,
+    /// Root-mean-square elementwise error.
+    pub rmse: f64,
+    /// Relative Frobenius discrepancy `||residual||_F / (||W_merged||_F + 1e-12)`.
+    pub relative_frob_error: f64,
+}
+
+/// Numerical verification report comparing a merged checkpoint against `W_base + scale * B @ A`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeVerificationReport {
+    /// Schema tag (`schlieren-merge-verify-v1`).
+    pub schema: String,
+    /// Base checkpoint path.
+    pub base_path: String,
+    /// LoRA adapter path.
+    pub adapter_path: String,
+    /// Merged checkpoint path.
+    pub merged_path: String,
+    /// Maximum allowed elementwise absolute error.
+    pub tolerance: f64,
+    /// Number of LoRA-adapted tensors checked.
+    pub adapted_tensors_checked: usize,
+    /// Number of unadapted shared tensors checked for zero drift.
+    pub untouched_tensors_checked: usize,
+    /// Maximum absolute error across all adapted tensors.
+    pub max_abs_error: f64,
+    /// Maximum relative Frobenius error across adapted tensors.
+    pub max_relative_frob_error: f64,
+    /// Maximum absolute drift across unadapted tensors.
+    pub untouched_max_drift: f64,
+    /// Adapted tensors exceeding `tolerance` (or missing in base/merged).
+    pub mismatches: Vec<TensorMergeMismatch>,
+    /// Unadapted tensors whose drift exceeded `tolerance`.
+    pub untouched_drift_tensors: Vec<TensorMergeMismatch>,
+    /// Adapted tensors missing from `base` or `merged`.
+    pub missing_tensors: Vec<String>,
+    /// Fail-closed verification verdict (`true` iff all mismatches, drift, and missing lists are empty).
+    pub passed: bool,
+}
+
+/// Verify that `merged_path` equals `base_path + scale * B @ A` within `tolerance`.
+pub fn verify_lora_merge(
+    base_path: &Path,
+    adapter_path: &Path,
+    merged_path: &Path,
+    tolerance: f64,
+) -> Result<MergeVerificationReport, SchlierenError> {
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        return Err(SchlierenError::InvalidInput(
+            "tolerance must be positive and finite".into(),
+        ));
+    }
+    let base = CheckpointIndex::open(base_path)?;
+    let lora = CheckpointIndex::open(adapter_path)?;
+    let merged = CheckpointIndex::open(merged_path)?;
+    if lora.kind != CheckpointKind::LoraAdapter {
+        return Err(SchlierenError::InvalidInput(format!(
+            "{} is not a LoRA adapter",
+            adapter_path.display()
+        )));
+    }
+
+    #[derive(Default)]
+    struct Keys {
+        a: Option<String>,
+        b: Option<String>,
+    }
+    let mut pairs: BTreeMap<String, Keys> = BTreeMap::new();
+    for key in lora.tensor_to_shard.keys() {
+        if let Some((prefix, kind)) = strip_lora_weight_suffix(key) {
+            let entry = pairs.entry(prefix).or_default();
+            match kind {
+                "A" => entry.a = Some(key.clone()),
+                "B" => entry.b = Some(key.clone()),
+                _ => {}
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Err(SchlierenError::InvalidInput(format!(
+            "no paired lora_A/lora_B tensors found in {}",
+            adapter_path.display()
+        )));
+    }
+
+    let scale = lora.lora_config.as_ref().map_or(1.0, |c| c.scale());
+    let mut base_reader = base.reader();
+    let mut lora_reader = lora.reader();
+    let mut merged_reader = merged.reader();
+
+    let mut adapted_checked = 0_usize;
+    let mut adapted_targets = BTreeSet::new();
+    let mut mismatches = Vec::new();
+    let mut missing_tensors = Vec::new();
+    let mut max_abs_err = 0.0_f64;
+    let mut max_rel_err = 0.0_f64;
+
+    for (prefix, keys) in pairs {
+        let (Some(a_key), Some(b_key)) = (keys.a, keys.b) else {
+            return Err(SchlierenError::InvalidInput(format!(
+                "unpaired LoRA module '{prefix}'"
+            )));
+        };
+        let Some(base_key) = resolve_base_key_for_lora(&base, &prefix) else {
+            missing_tensors.push(prefix);
+            continue;
+        };
+        if !merged.tensor_shapes.contains_key(&base_key) {
+            missing_tensors.push(base_key);
+            continue;
+        }
+        adapted_targets.insert(base_key.clone());
+
+        let (a_shape, a_vals) = lora_reader.read_tensor_f64(&a_key)?;
+        let (b_shape, b_vals) = lora_reader.read_tensor_f64(&b_key)?;
+        let (base_shape, base_vals) = base_reader.read_tensor_f64(&base_key)?;
+        let (merged_shape, merged_vals) = merged_reader.read_tensor_f64(&base_key)?;
+
+        if a_shape.len() != 2 || b_shape.len() != 2 || b_shape[1] != a_shape[0] {
+            return Err(SchlierenError::ShapeMismatch {
+                tensor: prefix,
+                base: b_shape,
+                candidate: a_shape,
+            });
+        }
+        let m = b_shape[0];
+        let r = b_shape[1];
+        let n = a_shape[1];
+        if base_shape != [m, n] || merged_shape != [m, n] {
+            return Err(SchlierenError::ShapeMismatch {
+                tensor: base_key,
+                base: base_shape,
+                candidate: merged_shape,
+            });
+        }
+
+        let delta = matmul(&b_vals, &a_vals, m, r, n);
+        let mut sq_err = 0.0_f64;
+        let mut tensor_max = 0.0_f64;
+        for i in 0..base_vals.len() {
+            let expected = base_vals[i] + scale * delta[i];
+            let diff = (merged_vals[i] - expected).abs();
+            tensor_max = tensor_max.max(diff);
+            sq_err += diff * diff;
+        }
+        let rmse = (sq_err / (base_vals.len() as f64)).sqrt();
+        let merged_frob = frobenius_norm(&merged_vals);
+        let rel_err = sq_err.sqrt() / (merged_frob + 1e-12);
+
+        max_abs_err = max_abs_err.max(tensor_max);
+        max_rel_err = max_rel_err.max(rel_err);
+        adapted_checked += 1;
+
+        if tensor_max > tolerance {
+            mismatches.push(TensorMergeMismatch {
+                tensor: base_key,
+                max_abs_error: tensor_max,
+                rmse,
+                relative_frob_error: rel_err,
+            });
+        }
+    }
+
+    let mut untouched_checked = 0_usize;
+    let mut untouched_max_drift = 0.0_f64;
+    let mut untouched_drift_tensors = Vec::new();
+    for (name, b_shape) in &base.tensor_shapes {
+        if adapted_targets.contains(name) {
+            continue;
+        }
+        if !merged.tensor_shapes.contains_key(name) {
+            missing_tensors.push(name.clone());
+            continue;
+        }
+        let (_, b_vals) = base_reader.read_tensor_f64(name)?;
+        let (m_shape, m_vals) = merged_reader.read_tensor_f64(name)?;
+        if &m_shape != b_shape {
+            return Err(SchlierenError::ShapeMismatch {
+                tensor: name.clone(),
+                base: b_shape.clone(),
+                candidate: m_shape,
+            });
+        }
+        let mut sq_err = 0.0_f64;
+        let mut t_max = 0.0_f64;
+        for (&bv, &mv) in b_vals.iter().zip(m_vals.iter()) {
+            let d = (mv - bv).abs();
+            t_max = t_max.max(d);
+            sq_err += d * d;
+        }
+        untouched_max_drift = untouched_max_drift.max(t_max);
+        untouched_checked += 1;
+        if t_max > tolerance {
+            let rmse = (sq_err / (b_vals.len().max(1) as f64)).sqrt();
+            let rel = sq_err.sqrt() / (frobenius_norm(&m_vals) + 1e-12);
+            untouched_drift_tensors.push(TensorMergeMismatch {
+                tensor: name.clone(),
+                max_abs_error: t_max,
+                rmse,
+                relative_frob_error: rel,
+            });
+        }
+    }
+
+    let passed =
+        mismatches.is_empty() && untouched_drift_tensors.is_empty() && missing_tensors.is_empty();
+    Ok(MergeVerificationReport {
+        schema: MERGE_VERIFY_SCHEMA.to_string(),
+        base_path: base_path.display().to_string(),
+        adapter_path: adapter_path.display().to_string(),
+        merged_path: merged_path.display().to_string(),
+        tolerance,
+        adapted_tensors_checked: adapted_checked,
+        untouched_tensors_checked: untouched_checked,
+        max_abs_error: max_abs_err,
+        max_relative_frob_error: max_rel_err,
+        untouched_max_drift,
+        mismatches,
+        untouched_drift_tensors,
+        missing_tensors,
+        passed,
     })
 }
 
@@ -1922,5 +2223,113 @@ mod tests {
         assert_eq!(moe_rep.gmt_hybrid.moe_routers.len(), 1);
         assert_eq!(moe_rep.gmt_hybrid.moe_routers[0].num_experts, 4);
         assert!(moe_rep.gmt_hybrid.moe_routers[0].expert_frob_cv > 0.5);
+    }
+
+    #[test]
+    fn verify_lora_merge_detects_exact_and_corrupted_merges() {
+        let dir = tempdir().unwrap();
+        let base_dir = dir.path().join("base");
+        let lora_dir = dir.path().join("lora");
+        let good_merged = dir.path().join("good_merged");
+        let bad_merged = dir.path().join("bad_merged");
+        for p in [&base_dir, &lora_dir, &good_merged, &bad_merged] {
+            fs::create_dir_all(p).unwrap();
+        }
+
+        let base_q = vec![1.0_f32, 0.0, 0.0, 1.0, 0.5, -0.5, 0.25, 0.75];
+        let base_norm = vec![1.0_f32, 1.0];
+        write_f32_safetensors(
+            &base_dir.join("model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    vec![2, 4],
+                    base_q.clone(),
+                ),
+                (
+                    "model.layers.0.input_layernorm.weight",
+                    vec![2],
+                    base_norm.clone(),
+                ),
+            ],
+        );
+
+        fs::write(
+            lora_dir.join("adapter_config.json"),
+            r#"{"r": 2, "lora_alpha": 4.0, "use_rslora": false}"#,
+        )
+        .unwrap();
+        let a_mat = vec![0.1_f32, 0.2, 0.0, -0.1, 0.0, 0.1, 0.2, 0.0];
+        let b_mat = vec![0.5_f32, 0.0, 0.0, -0.5];
+        write_f32_safetensors(
+            &lora_dir.join("adapter_model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.lora_A.weight",
+                    vec![2, 4],
+                    a_mat.clone(),
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.lora_B.weight",
+                    vec![2, 2],
+                    b_mat.clone(),
+                ),
+            ],
+        );
+
+        let mut expected_q = vec![0.0_f32; 8];
+        for r in 0..2 {
+            for c in 0..4 {
+                let mut acc = 0.0_f32;
+                for k in 0..2 {
+                    acc += b_mat[r * 2 + k] * a_mat[k * 4 + c];
+                }
+                expected_q[r * 4 + c] = base_q[r * 4 + c] + 2.0 * acc;
+            }
+        }
+        write_f32_safetensors(
+            &good_merged.join("model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    vec![2, 4],
+                    expected_q.clone(),
+                ),
+                (
+                    "model.layers.0.input_layernorm.weight",
+                    vec![2],
+                    base_norm.clone(),
+                ),
+            ],
+        );
+        let ok = verify_lora_merge(&base_dir, &lora_dir, &good_merged, 1e-5).unwrap();
+        assert!(ok.passed);
+        assert_eq!(ok.adapted_tensors_checked, 1);
+        assert_eq!(ok.untouched_tensors_checked, 1);
+        assert!(ok.max_abs_error < 1e-6);
+
+        let mut corrupted_q = expected_q;
+        corrupted_q[0] += 0.05;
+        let mut drifted_norm = base_norm;
+        drifted_norm[0] += 0.02;
+        write_f32_safetensors(
+            &bad_merged.join("model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    vec![2, 4],
+                    corrupted_q,
+                ),
+                (
+                    "model.layers.0.input_layernorm.weight",
+                    vec![2],
+                    drifted_norm,
+                ),
+            ],
+        );
+        let bad = verify_lora_merge(&base_dir, &lora_dir, &bad_merged, 1e-5).unwrap();
+        assert!(!bad.passed);
+        assert_eq!(bad.mismatches.len(), 1);
+        assert_eq!(bad.untouched_drift_tensors.len(), 1);
     }
 }

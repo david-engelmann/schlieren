@@ -6,17 +6,19 @@
 [![docs.rs](https://docs.rs/schlieren-core/badge.svg)](https://docs.rs/schlieren-core)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/david-engelmann/schlieren/blob/main/LICENSE)
 
-**[Live Interactive HTML5 Model Diff Card Demo](https://david-engelmann.github.io/schlieren/demo_card.html)**
+**[Live Interactive HTML5 Model Diff Card Demo](https://david-engelmann.github.io/schlieren/demo_card.html)** | **[Live Trajectory Card Demo](https://david-engelmann.github.io/schlieren/trajectory_demo.html)**
 
-Standalone, vendor-neutral **post-train white-box weight-diff, mechanistic circuit audit, and safety workbench** for open-weight models (`Qwen3`, `Qwen3.8`, `Gemma 4`, `Llama`, `DeepSeek`, `Mixtral`, and arbitrary HuggingFace `safetensors` / PEFT LoRA / rsLoRA / DoRA / TinyLoRA checkpoints).
+Standalone, vendor-neutral **post-train white-box weight-diff, mechanistic circuit audit, and safety workbench** for open-weight models (`Qwen3`, `Qwen3.8`, `Gemma 4`, `Llama`, `DeepSeek`, `Mixtral`, and arbitrary HuggingFace `safetensors`, `GGUF` v2/v3, PEFT LoRA / rsLoRA / DoRA / TinyLoRA checkpoints).
 
-Named after Schlieren optical imaging, which makes invisible density and refractive gradients visible, **schlieren** pairs a **zero-copy parallel Rust CPU core** with a **PyTorch GPU/Colab mechanistic audit backend**, emitting single-file interactive **HTML5 Model Diff Cards** and optional **Ed25519 `MechEval` attestations**.
+Named after Schlieren optical imaging, which makes invisible density and refractive gradients visible, **schlieren** pairs a **zero-copy parallel Rust CPU core** with a **PyTorch GPU/Colab mechanistic audit backend**, emitting single-file interactive **HTML5 Model Diff & Trajectory Cards** and optional **Ed25519 `MechEval` attestations**.
 
 ## Architecture & Capabilities
 
-1. **Zero-Copy Parallel Rust Safetensors Geometry (`schlieren-core`, `schlieren`)**:
-   - Memory-mapped (`memmap2`) single-file, sharded (`model.safetensors.index.json`), PEFT LoRA / `rsLoRA`, `DoRA` (`lora_magnitude_vector`), and `TinyLoRA` loading on CPU with parallel `std::thread::scope` diffing and fail-closed `NaN`/`Inf` rejection across `F64`, `F32`, `F16`, `BF16`, `F8_E4M3`, and `F8_E5M2`.
-   - Layerwise Frobenius (`||dW||_F`) and spectral operator norms (`||dW||_2`), multi-rank SVD (`r = 1, 2, 3`), top-k singular energy ratios, stable rank (`||dW||_F^2 / ||dW||_2^2`), and cosine similarity.
+1. **Zero-Copy Parallel Rust Safetensors & GGUF Geometry (`schlieren-core`, `schlieren`)**:
+   - Memory-mapped (`memmap2`) single-file, sharded (`model.safetensors.index.json`), **GGUF v2/v3** (`F32`, `F16`, `BF16`, `Q4_0`, `Q8_0`), PEFT LoRA / `rsLoRA`, `DoRA` (`lora_magnitude_vector`), and `TinyLoRA` loading on CPU with parallel `std::thread::scope` diffing and fail-closed `NaN`/`Inf` rejection across `F64`, `F32`, `F16`, `BF16`, `F8_E4M3`, and `F8_E5M2`.
+   - Layerwise Frobenius (`||dW||_F`) and spectral operator norms (`||dW||_2`), multi-rank SVD (`r = 1, 2, 3`), top-k singular energy ratios, stable rank (`||dW||_F^2 / ||dW||_2^2`), cosine similarity, and **Shuttleworth Intruder Dimension orthogonality scores** against the pre-trained top singular subspace.
+   - **Multi-Step Trajectory Analysis (`schlieren trajectory`)**: Streaming path-length, net displacement, path tortuosity, step-to-step cosine alignment, and per-layer cumulative drift curves across `[base, step_1, ..., step_N]`.
+   - **LoRA Merge Correctness Verifier (`schlieren verify-merge`)**: Elementwise verification of `W_merged == W_base + scale * B @ A` plus zero-drift checks on unadapted tensors.
    - Exact factorized LoRA SVD via thin QR + Jacobi eigendecomposition without materializing dense `B @ A` matrices.
    - Architecture-aware `GMT-Hybrid` symmetry invariants:
      - Per-head GQA `S_H` spectral & cosine decomposition (`GL(d_k) x GL(d_v) x S_H`)
@@ -30,9 +32,10 @@ Named after Schlieren optical imaging, which makes invisible density and refract
    - **`BatchTopK` `Delta-Crosscoder` + `MNEME`**: Shrinkage/decoupling filtering separating shared, shrinkage-artifact, and genuinely novel features.
    - **5-step Bootstrapped Causal `EAP-IG`**: Activation-patching Circuit Performance Ratio (`>= 98%` CPR target) + trained STE `JumpReLU` Cross-Layer Transcoder (`L0`) + empirical input-covariance-weighted bilinear `QK` drift.
    - **Contrastive Logit Amplification** & **PVG Sneaky-Prover / Goodhart Red-Teaming**.
+   - **Linear CKA Representation Drift**: Per-layer Linear CKA & principal-angle subspace similarity (`run_representation_drift`, rendered inline in Model Diff Cards).
    - **Built-in OOD Probe Pack & Turnkey CLI**: `python -m schlieren gpu-audit` + zero-download remote HuggingFace Hub HTTP `Range` header inspection (`python -m schlieren hub-inspect`).
-3. **Interactive HTML5 Model Diff Cards & Ed25519 Attestations (`schlieren-report`)**:
-   - Single-file, zero-CDN HTML5 dashboard with inline SVG charts (layer norms, stable rank, per-layer Fisher-Rao IGS), `GMT-Hybrid` + MoE + DoRA + mechanistic audit panels, filterable/sortable tensor tables, embedded `schlieren-diff-v1` JSON export, and Ed25519 `MechEval` badge (`schlieren-mecheval-v1` + optional `DURER-COMMIT-V1` witness compatibility).
+3. **Interactive HTML5 Model Diff & Trajectory Cards + Ed25519 Attestations (`schlieren-report`)**:
+   - Single-file, zero-CDN HTML5 dashboards with inline SVG charts (layer norms, stable rank, Fisher-Rao IGS, Linear CKA, multi-step trajectory tortuosity), `GMT-Hybrid` + MoE + DoRA + mechanistic audit panels, filterable/sortable tensor tables (including Intruder Score), embedded JSON export, ASCII `--summary` terminal view, and Ed25519 `MechEval` badges (`schlieren-mecheval-v1` + optional `DURER-COMMIT-V1` witness compatibility).
 
 ## Installation
 
@@ -60,8 +63,14 @@ python -m schlieren hub-inspect Qwen/Qwen3-8B
 
 ### CLI & Turnkey GPU Audit
 ```bash
-# Diff two checkpoints (or base + LoRA/rsLoRA/DoRA adapter) -> JSON + HTML5 card
-schlieren diff ./base_model ./candidate_or_lora --json diff.json --html card.html
+# Diff two checkpoints (safetensors or GGUF) or LoRA/rsLoRA/DoRA adapter -> JSON + HTML5 card + summary
+schlieren diff ./base_model ./candidate_or_lora --json diff.json --html card.html --summary
+
+# Analyze multi-step post-training trajectory & path tortuosity -> JSON + HTML5 trajectory card
+schlieren trajectory ./base ./step_1 ./step_2 --json traj.json --html trajectory.html
+
+# Verify LoRA merge exactness (W_merged == W_base + scale * B @ A)
+schlieren verify-merge --base ./base --adapter ./lora --merged ./merged_model
 
 # Turnkey GPU / Colab audit (Rust geometry + K-FAC Fisher-Rao IGS + Causal EAP-IG + HTML5 + Ed25519)
 python -m schlieren gpu-audit ./base_model ./candidate_model --html card.html --attest-key mecheval.sk
@@ -74,7 +83,7 @@ schlieren verify --report diff.json --attestation attestation.json
 
 ### GitHub Action
 ```yaml
-- uses: david-engelmann/schlieren@v0.3.0
+- uses: david-engelmann/schlieren@v0.4.0
   with:
     base: ./base_model
     candidate: ./candidate_or_lora

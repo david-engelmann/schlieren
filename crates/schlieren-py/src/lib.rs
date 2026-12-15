@@ -1,15 +1,20 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use pyo3::prelude::*;
 use schlieren_core::{
     DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, MechanisticAuditReport,
-    SchlierenError, all_arch_presets, attach_mechanistic_audit, blake3_hex, detect_architecture,
-    diff_checkpoints, generate_ed25519_signing_key, inspect_artifact, parse_signing_key_hex,
-    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_mecheval_attestation,
+    SchlierenError, TrajectoryReport, all_arch_presets, analyze_trajectory,
+    attach_mechanistic_audit, blake3_hex, detect_architecture, diff_checkpoints,
+    generate_ed25519_signing_key, inspect_artifact, parse_signing_key_hex,
+    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_lora_merge,
+    verify_mecheval_attestation,
 };
-use schlieren_report::{render_html_diff_card, render_json_report};
+use schlieren_report::{
+    render_html_diff_card, render_html_trajectory_card, render_json_report,
+    render_json_trajectory, render_terminal_summary,
+};
 
 fn map_err(err: SchlierenError) -> PyErr {
     match err {
@@ -188,6 +193,67 @@ fn py_blake3_hex(data: &[u8]) -> String {
     blake3_hex(data)
 }
 
+#[pyfunction]
+#[pyo3(
+    name = "analyze_trajectory_json",
+    signature = (checkpoints, top_k=3, max_spectral_norm=None, max_top1_energy_ratio=None, min_stable_rank=None)
+)]
+fn py_analyze_trajectory_json(
+    checkpoints: Vec<String>,
+    top_k: usize,
+    max_spectral_norm: Option<f64>,
+    max_top1_energy_ratio: Option<f64>,
+    min_stable_rank: Option<f64>,
+) -> PyResult<String> {
+    let cfg = DiffConfig {
+        top_k,
+        max_spectral_norm,
+        max_top1_energy_ratio,
+        min_stable_rank,
+    };
+    let paths: Vec<PathBuf> = checkpoints.into_iter().map(PathBuf::from).collect();
+    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let rep = analyze_trajectory(&refs, &cfg).map_err(map_err)?;
+    render_json_trajectory(&rep).map_err(map_err)
+}
+
+#[pyfunction]
+#[pyo3(name = "render_html_trajectory_card")]
+fn py_render_html_trajectory_card(trajectory_json: &str) -> PyResult<String> {
+    let rep: TrajectoryReport =
+        serde_json::from_str(trajectory_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(render_html_trajectory_card(&rep))
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "verify_lora_merge_json",
+    signature = (base_path, adapter_path, merged_path, tolerance=1e-3)
+)]
+fn py_verify_lora_merge_json(
+    base_path: &str,
+    adapter_path: &str,
+    merged_path: &str,
+    tolerance: f64,
+) -> PyResult<String> {
+    let rep = verify_lora_merge(
+        Path::new(base_path),
+        Path::new(adapter_path),
+        Path::new(merged_path),
+        tolerance,
+    )
+    .map_err(map_err)?;
+    serde_json::to_string_pretty(&rep).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(name = "render_terminal_summary")]
+fn py_render_terminal_summary(report_json: &str) -> PyResult<String> {
+    let report: DiffReport =
+        serde_json::from_str(report_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(render_terminal_summary(&report))
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_diff_checkpoints_json, m)?)?;
@@ -201,5 +267,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_detect_architecture_json, m)?)?;
     m.add_function(wrap_pyfunction!(py_merge_mechanistic_audit_json, m)?)?;
     m.add_function(wrap_pyfunction!(py_blake3_hex, m)?)?;
+    m.add_function(wrap_pyfunction!(py_analyze_trajectory_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_render_html_trajectory_card, m)?)?;
+    m.add_function(wrap_pyfunction!(py_verify_lora_merge_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_render_terminal_summary, m)?)?;
     Ok(())
 }

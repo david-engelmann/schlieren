@@ -190,13 +190,20 @@ pub fn thin_qr(mat: &[f64], rows: usize, cols: usize) -> (Vec<f64>, Vec<f64>) {
     (q, r)
 }
 
-/// Symmetric cyclic Jacobi eigensolver returning eigenvalues sorted descending (clamped `>= 0.0`).
-pub fn jacobi_symmetric_eigenvalues(sym: &mut [f64], n: usize) -> Vec<f64> {
+/// Symmetric cyclic Jacobi eigensolver returning `(eigenvalues_desc, eigenvectors_cols)`.
+///
+/// Column `j` of the returned `n x n` row-major eigenvector matrix corresponds to `eigenvalues[j]`.
+pub fn jacobi_symmetric_eigenpairs(sym: &mut [f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     if n == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     if n == 1 {
-        return vec![sym[0].max(0.0)];
+        return (vec![sym[0].max(0.0)], vec![1.0]);
+    }
+
+    let mut vecs = vec![0.0_f64; n * n];
+    for i in 0..n {
+        vecs[i * n + i] = 1.0;
     }
 
     let trace_abs: f64 = (0..n).map(|i| sym[i * n + i].abs()).sum();
@@ -231,17 +238,20 @@ pub fn jacobi_symmetric_eigenvalues(sym: &mut [f64], n: usize) -> Vec<f64> {
                 sym[q * n + p] = 0.0;
 
                 for k in 0..n {
-                    if k == p || k == q {
-                        continue;
+                    if k != p && k != q {
+                        let a_kp = sym[k * n + p];
+                        let a_kq = sym[k * n + q];
+                        let new_kp = c * a_kp - s * a_kq;
+                        let new_kq = s * a_kp + c * a_kq;
+                        sym[k * n + p] = new_kp;
+                        sym[p * n + k] = new_kp;
+                        sym[k * n + q] = new_kq;
+                        sym[q * n + k] = new_kq;
                     }
-                    let a_kp = sym[k * n + p];
-                    let a_kq = sym[k * n + q];
-                    let new_kp = c * a_kp - s * a_kq;
-                    let new_kq = s * a_kp + c * a_kq;
-                    sym[k * n + p] = new_kp;
-                    sym[p * n + k] = new_kp;
-                    sym[k * n + q] = new_kq;
-                    sym[q * n + k] = new_kq;
+                    let v_kp = vecs[k * n + p];
+                    let v_kq = vecs[k * n + q];
+                    vecs[k * n + p] = c * v_kp - s * v_kq;
+                    vecs[k * n + q] = s * v_kp + c * v_kq;
                 }
             }
         }
@@ -250,9 +260,22 @@ pub fn jacobi_symmetric_eigenvalues(sym: &mut [f64], n: usize) -> Vec<f64> {
         }
     }
 
-    let mut eigs: Vec<f64> = (0..n).map(|i| sym[i * n + i].max(0.0)).collect();
-    eigs.sort_by(|a, b| b.total_cmp(a));
-    eigs
+    let mut order: Vec<(usize, f64)> = (0..n).map(|i| (i, sym[i * n + i].max(0.0))).collect();
+    order.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    let eigs: Vec<f64> = order.iter().map(|&(_, val)| val).collect();
+    let mut sorted_vecs = vec![0.0_f64; n * n];
+    for (new_col, &(old_col, _)) in order.iter().enumerate() {
+        for row in 0..n {
+            sorted_vecs[row * n + new_col] = vecs[row * n + old_col];
+        }
+    }
+    (eigs, sorted_vecs)
+}
+
+/// Symmetric cyclic Jacobi eigensolver returning eigenvalues sorted descending (clamped `>= 0.0`).
+pub fn jacobi_symmetric_eigenvalues(sym: &mut [f64], n: usize) -> Vec<f64> {
+    jacobi_symmetric_eigenpairs(sym, n).0
 }
 
 #[inline]
@@ -369,6 +392,176 @@ pub fn exact_lora_svd(
     let eigs = jacobi_symmetric_eigenvalues(&mut gram, r);
     let svals = eigs.into_iter().map(|e| e.sqrt()).collect();
     SvdSummary::from_singular_values(frob_sq, svals, k_eff)
+}
+
+/// Normalize a vector in place, returning `true` if its L2 norm was non-negligible.
+fn normalize_in_place(v: &mut [f64]) -> bool {
+    let norm = v.iter().map(|&x| x * x).sum::<f64>().sqrt();
+    if norm <= 1e-18 {
+        return false;
+    }
+    let inv = 1.0 / norm;
+    for x in v {
+        *x *= inv;
+    }
+    true
+}
+
+/// Compute the dominant unit-norm left singular vector `u_1` of `mat (rows x cols)`.
+pub fn top_left_singular_vector(mat: &[f64], rows: usize, cols: usize) -> Option<Vec<f64>> {
+    if rows == 0 || cols == 0 {
+        return None;
+    }
+    let frob_sq: f64 = mat.iter().map(|&x| x * x).sum();
+    if frob_sq <= 1e-30 {
+        return None;
+    }
+    if cols == 1 {
+        let mut u = mat.to_vec();
+        return normalize_in_place(&mut u).then_some(u);
+    }
+    if rows == 1 {
+        return Some(vec![1.0]);
+    }
+
+    let mut v = deterministic_normal_matrix(cols, 1);
+    if !normalize_in_place(&mut v) {
+        return None;
+    }
+    let mut u = vec![0.0_f64; rows];
+    for _ in 0..24 {
+        u.fill(0.0);
+        for (i, ui) in u.iter_mut().enumerate() {
+            let row = &mat[i * cols..(i + 1) * cols];
+            let mut acc = 0.0_f64;
+            for j in 0..cols {
+                acc += row[j] * v[j];
+            }
+            *ui = acc;
+        }
+        if !normalize_in_place(&mut u) {
+            return None;
+        }
+        v.fill(0.0);
+        for i in 0..rows {
+            let row = &mat[i * cols..(i + 1) * cols];
+            let ui = u[i];
+            for j in 0..cols {
+                v[j] += row[j] * ui;
+            }
+        }
+        if !normalize_in_place(&mut v) {
+            return None;
+        }
+    }
+    Some(u)
+}
+
+/// Compute the dominant unit-norm left singular vector of factored LoRA update `B @ A`.
+pub fn top_left_singular_vector_lora(
+    b: &[f64],
+    m: usize,
+    r: usize,
+    a: &[f64],
+    n: usize,
+) -> Option<Vec<f64>> {
+    if m == 0 || r == 0 || n == 0 {
+        return None;
+    }
+    if m < r || n < r {
+        let dense = matmul(b, a, m, r, n);
+        return top_left_singular_vector(&dense, m, n);
+    }
+    let (q_b, r_b) = thin_qr(b, m, r);
+    let a_t = transpose(a, r, n);
+    let (_, r_a) = thin_qr(&a_t, n, r);
+    let core = matmul_at_bt(&r_b, &r_a, r, r, r);
+    let mut gram = matmul_at_bt(&core, &core, r, r, r);
+    let (eigs, vecs) = jacobi_symmetric_eigenpairs(&mut gram, r);
+    if eigs.first().copied().unwrap_or(0.0) <= 1e-30 {
+        return None;
+    }
+    let mut u_core = vec![0.0_f64; r];
+    for row in 0..r {
+        u_core[row] = vecs[row * r];
+    }
+    let mut u = vec![0.0_f64; m];
+    for i in 0..m {
+        let mut acc = 0.0_f64;
+        for j in 0..r {
+            acc += q_b[i * r + j] * u_core[j];
+        }
+        u[i] = acc;
+    }
+    normalize_in_place(&mut u).then_some(u)
+}
+
+/// Compute the Shuttleworth intruder-dimension score `|| (I - U_k U_k^T) u_1(dW) ||_2` in `[0, 1]`.
+///
+/// Values near `1.0` mean the dominant singular direction of `dW` is orthogonal to the top-`k`
+/// left singular subspace of `W_base` (an intruder dimension).
+pub fn intruder_dimension_score_from_u(
+    u_delta: &[f64],
+    base: &[f64],
+    rows: usize,
+    cols: usize,
+    top_k_base: usize,
+) -> Option<f64> {
+    if rows < 2 || cols < 2 || u_delta.len() != rows || base.len() != rows * cols {
+        return None;
+    }
+    let frob_base: f64 = base.iter().map(|&x| x * x).sum();
+    if frob_base <= 1e-30 {
+        return None;
+    }
+
+    let min_dim = rows.min(cols);
+    let k_eff = top_k_base.clamp(1, min_dim);
+    let ell = (k_eff + 4).min(min_dim);
+
+    let (basis, keep_cols) = if rows <= 64 && cols <= 64 {
+        let mut gram = matmul_at_bt(base, base, rows, cols, rows);
+        let (_, vecs) = jacobi_symmetric_eigenpairs(&mut gram, rows);
+        (vecs, rows)
+    } else {
+        let omega = deterministic_normal_matrix(cols, ell);
+        let y0 = matmul(base, &omega, rows, cols, ell);
+        let (mut q, _) = thin_qr(&y0, rows, ell);
+        for _ in 0..3 {
+            let z = matmul_ta_b(base, &q, cols, rows, ell);
+            let (qz, _) = thin_qr(&z, cols, ell);
+            let y = matmul(base, &qz, rows, cols, ell);
+            (q, _) = thin_qr(&y, rows, ell);
+        }
+        let b_proj = matmul_ta_b(&q, base, ell, rows, cols);
+        let mut gram = matmul_at_bt(&b_proj, &b_proj, ell, cols, ell);
+        let (_, u_b) = jacobi_symmetric_eigenpairs(&mut gram, ell);
+        let u_full = matmul(&q, &u_b, rows, ell, ell);
+        (u_full, ell)
+    };
+
+    let mut proj_sq = 0.0_f64;
+    for j in 0..k_eff.min(keep_cols) {
+        let mut dot = 0.0_f64;
+        for i in 0..rows {
+            dot += u_delta[i] * basis[i * keep_cols + j];
+        }
+        proj_sq += dot * dot;
+    }
+    let resid_sq = (1.0 - proj_sq.clamp(0.0, 1.0)).max(0.0);
+    Some(resid_sq.sqrt())
+}
+
+/// Compute the intruder-dimension score for a dense update `delta` against `base`.
+pub fn intruder_dimension_score(
+    delta: &[f64],
+    base: &[f64],
+    rows: usize,
+    cols: usize,
+    top_k_base: usize,
+) -> Option<f64> {
+    let u_delta = top_left_singular_vector(delta, rows, cols)?;
+    intruder_dimension_score_from_u(&u_delta, base, rows, cols, top_k_base)
 }
 
 fn frob_diff(a: &[f64], b: &[f64]) -> f64 {
@@ -540,5 +733,34 @@ mod tests {
         let qk_drift = bilinear_qk_gram_drift(&wq_base, &wk_base, &wq_rot, &wk_rot, rows, cols);
         assert!(self_drift < 1e-10, "self_drift={self_drift}");
         assert!(qk_drift < 1e-10, "qk_drift={qk_drift}");
+    }
+
+    #[test]
+    fn intruder_dimension_score_separates_parallel_and_orthogonal_updates() {
+        let rows = 16;
+        let cols = 12;
+        let (u, _) = thin_qr(&deterministic_normal_matrix(rows, 4), rows, 4);
+        let (v, _) = thin_qr(&deterministic_normal_matrix(cols, 4), cols, 4);
+        // Construct rank-2 base using columns 0 and 1 of U.
+        let s = [10.0_f64, 5.0];
+        let mut base = vec![0.0_f64; rows * cols];
+        let mut parallel_delta = vec![0.0_f64; rows * cols];
+        let mut intruder_delta = vec![0.0_f64; rows * cols];
+        for i in 0..rows {
+            for j in 0..cols {
+                base[i * cols + j] =
+                    s[0] * u[i * 4] * v[j * 4] + s[1] * u[i * 4 + 1] * v[j * 4 + 1];
+                // Update aligned with u_0
+                parallel_delta[i * cols + j] = 0.5 * u[i * 4] * v[j * 4 + 2];
+                // Update strictly along u_3 (orthogonal to top-2 base subspace)
+                intruder_delta[i * cols + j] = 0.5 * u[i * 4 + 3] * v[j * 4 + 3];
+            }
+        }
+        let parallel_score =
+            intruder_dimension_score(&parallel_delta, &base, rows, cols, 2).unwrap();
+        let intruder_score =
+            intruder_dimension_score(&intruder_delta, &base, rows, cols, 2).unwrap();
+        assert!(parallel_score < 1e-6, "parallel_score={parallel_score}");
+        assert!(intruder_score > 0.99, "intruder_score={intruder_score}");
     }
 }

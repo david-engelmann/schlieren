@@ -8,12 +8,16 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use schlieren_core::{
     DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, MechanisticAuditReport,
-    SchlierenError, all_arch_presets, attach_mechanistic_audit, detect_architecture,
-    diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key, get_arch_preset,
-    inspect_artifact, load_signing_key, save_signing_key_hex, sign_durer_mecheval_witness,
-    sign_mecheval_attestation, verify_mecheval_attestation,
+    SchlierenError, all_arch_presets, analyze_trajectory, attach_mechanistic_audit,
+    detect_architecture, diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key,
+    get_arch_preset, inspect_artifact, load_signing_key, save_signing_key_hex,
+    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_lora_merge,
+    verify_mecheval_attestation,
 };
-use schlieren_report::{render_json_report, write_html_diff_card};
+use schlieren_report::{
+    render_json_report, render_json_trajectory, render_terminal_summary, write_html_diff_card,
+    write_html_trajectory_card,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -52,10 +56,13 @@ enum Commands {
         /// Optional fail-closed floor on min stable rank.
         #[arg(long)]
         min_stable_rank: Option<f64>,
+        /// Print compact human-readable ASCII summary table to stdout instead of full JSON.
+        #[arg(long)]
+        summary: bool,
     },
     /// Inspect a standalone LoRA adapter or checkpoint without requiring a base model.
     Inspect {
-        /// LoRA adapter directory, checkpoint directory, or .safetensors file.
+        /// LoRA adapter directory, checkpoint directory, or .safetensors / .gguf file.
         path: PathBuf,
         /// Optional path to write the canonical JSON report.
         #[arg(long)]
@@ -75,6 +82,51 @@ enum Commands {
         /// Optional fail-closed floor on min stable rank.
         #[arg(long)]
         min_stable_rank: Option<f64>,
+        /// Print compact human-readable ASCII summary table to stdout instead of full JSON.
+        #[arg(long)]
+        summary: bool,
+    },
+    /// Analyze multi-step post-training checkpoint trajectories [base, step_1, ..., step_N].
+    Trajectory {
+        /// Ordered sequence of 2+ checkpoint directories or files.
+        #[arg(required = true, num_args = 2..)]
+        checkpoints: Vec<PathBuf>,
+        /// Optional path to write the canonical `schlieren-trajectory-v1` JSON report.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Optional path to write the interactive HTML5 Trajectory Card.
+        #[arg(long)]
+        html: Option<PathBuf>,
+        /// Number of top singular values per tensor (default: 3).
+        #[arg(long, default_value_t = 3)]
+        top_k: usize,
+        /// Optional fail-closed ceiling on global max spectral norm.
+        #[arg(long)]
+        max_spectral_norm: Option<f64>,
+        /// Optional fail-closed ceiling on max rank-1 energy ratio.
+        #[arg(long)]
+        max_top1_energy: Option<f64>,
+        /// Optional fail-closed floor on min stable rank.
+        #[arg(long)]
+        min_stable_rank: Option<f64>,
+    },
+    /// Verify mathematically that a merged checkpoint equals `base + scale * B @ A`.
+    VerifyMerge {
+        /// Base checkpoint directory or file.
+        #[arg(long)]
+        base: PathBuf,
+        /// LoRA adapter directory or safetensors file.
+        #[arg(long)]
+        adapter: PathBuf,
+        /// Merged checkpoint directory or file to verify.
+        #[arg(long)]
+        merged: PathBuf,
+        /// Maximum allowed elementwise absolute difference (default: 1e-3).
+        #[arg(long, default_value_t = 1e-3)]
+        tolerance: f64,
+        /// Optional path to write the JSON verification report.
+        #[arg(long)]
+        json: Option<PathBuf>,
     },
     /// Render an interactive HTML5 Model Diff Card from an existing JSON report.
     Report {
@@ -171,6 +223,7 @@ fn emit_report_outputs(
     report: &DiffReport,
     json_out: Option<&PathBuf>,
     html_out: Option<&PathBuf>,
+    summary: bool,
 ) -> Result<(), SchlierenError> {
     let json_text = render_json_report(report)?;
     if let Some(jp) = json_out {
@@ -184,7 +237,9 @@ fn emit_report_outputs(
     if let Some(hp) = html_out {
         write_html_diff_card(report, None, hp)?;
     }
-    if json_out.is_none() {
+    if summary {
+        print!("{}", render_terminal_summary(report));
+    } else if json_out.is_none() {
         print!("{json_text}");
     } else {
         println!(
@@ -195,6 +250,7 @@ fn emit_report_outputs(
                 "max_spectral_norm": report.summary.max_spectral_norm,
                 "global_frobenius_norm": report.summary.global_frobenius_norm,
                 "min_stable_rank": report.summary.min_stable_rank,
+                "max_intruder_score": report.summary.max_intruder_score,
                 "json_path": json_out,
                 "html_path": html_out,
             }))?
@@ -214,6 +270,7 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             max_spectral_norm,
             max_top1_energy,
             min_stable_rank,
+            summary,
         } => {
             let cfg = DiffConfig {
                 top_k,
@@ -222,11 +279,31 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 min_stable_rank,
             };
             let report = diff_checkpoints(&base, &candidate, &cfg)?;
-            emit_report_outputs(&report, json.as_ref(), html.as_ref())?;
+            emit_report_outputs(&report, json.as_ref(), html.as_ref(), summary)?;
             Ok(report.gate.passed)
         }
         Commands::Inspect {
             path,
+            json,
+            html,
+            top_k,
+            max_spectral_norm,
+            max_top1_energy,
+            min_stable_rank,
+            summary,
+        } => {
+            let cfg = DiffConfig {
+                top_k,
+                max_spectral_norm,
+                max_top1_energy_ratio: max_top1_energy,
+                min_stable_rank,
+            };
+            let report = inspect_artifact(&path, &cfg)?;
+            emit_report_outputs(&report, json.as_ref(), html.as_ref(), summary)?;
+            Ok(report.gate.passed)
+        }
+        Commands::Trajectory {
+            checkpoints,
             json,
             html,
             top_k,
@@ -240,9 +317,59 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 max_top1_energy_ratio: max_top1_energy,
                 min_stable_rank,
             };
-            let report = inspect_artifact(&path, &cfg)?;
-            emit_report_outputs(&report, json.as_ref(), html.as_ref())?;
-            Ok(report.gate.passed)
+            let refs: Vec<&std::path::Path> = checkpoints.iter().map(PathBuf::as_path).collect();
+            let report = analyze_trajectory(&refs, &cfg)?;
+            let json_text = render_json_trajectory(&report)?;
+            if let Some(ref jp) = json {
+                if let Some(parent) = jp.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(jp, json_text.as_bytes())?;
+            }
+            if let Some(ref hp) = html {
+                write_html_trajectory_card(&report, hp)?;
+            }
+            if json.is_none() {
+                print!("{json_text}");
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "schema": report.schema,
+                        "passed": report.passed,
+                        "steps": report.steps.len(),
+                        "tortuosity": report.tortuosity,
+                        "net_displacement": report.net_displacement,
+                        "json_path": json,
+                        "html_path": html,
+                    }))?
+                );
+            }
+            Ok(report.passed)
+        }
+        Commands::VerifyMerge {
+            base,
+            adapter,
+            merged,
+            tolerance,
+            json,
+        } => {
+            let report = verify_lora_merge(&base, &adapter, &merged, tolerance)?;
+            let mut json_text = serde_json::to_string_pretty(&report)?;
+            json_text.push('\n');
+            if let Some(ref jp) = json {
+                if let Some(parent) = jp.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(jp, json_text.as_bytes())?;
+            } else {
+                print!("{json_text}");
+            }
+            Ok(report.passed)
         }
         Commands::Report {
             report_json,
@@ -276,7 +403,7 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             let mech: MechanisticAuditReport = serde_json::from_slice(&fs::read(&mechanistic)?)?;
             attach_mechanistic_audit(&mut diff_rep, mech);
             let out_json = out.unwrap_or(report);
-            emit_report_outputs(&diff_rep, Some(&out_json), html.as_ref())?;
+            emit_report_outputs(&diff_rep, Some(&out_json), html.as_ref(), false)?;
             Ok(diff_rep.gate.passed)
         }
         Commands::Keygen { out } => {
