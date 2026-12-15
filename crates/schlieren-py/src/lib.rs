@@ -12,8 +12,8 @@ use schlieren_core::{
     verify_mecheval_attestation,
 };
 use schlieren_report::{
-    render_html_diff_card, render_html_trajectory_card, render_json_report,
-    render_json_trajectory, render_terminal_summary,
+    render_html_diff_card, render_html_trajectory_card, render_json_report, render_json_trajectory,
+    render_terminal_summary,
 };
 
 fn map_err(err: SchlierenError) -> PyErr {
