@@ -135,17 +135,196 @@ pub struct GemmaKEqVLayerStatus {
     pub k_proj_spectral_norm: Option<f64>,
 }
 
+/// Per-head GQA decomposition metric for `q_proj` / `k_proj` / `v_proj` (`GL(d_k) x GL(d_v) x S_H`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GqaHeadMetric {
+    /// Layer index.
+    pub layer_index: usize,
+    /// Tensor name.
+    pub tensor_name: String,
+    /// Number of heads inferred from `rows / head_dim`.
+    pub num_heads: usize,
+    /// Per-head dimension `d_k`.
+    pub head_dim: usize,
+    /// Maximum spectral norm across heads.
+    pub max_head_spectral_norm: f64,
+    /// Mean spectral norm across heads.
+    pub mean_head_spectral_norm: f64,
+    /// Ratio `max_head_frob^2 / sum_head_frob^2` measuring head concentration.
+    pub head_concentration_ratio: f64,
+    /// Minimum base-vs-candidate cosine similarity across heads when base is present.
+    pub min_head_cosine: Option<f64>,
+}
+
 /// Architecture-aware `GMT-Hybrid` symmetry invariant summary.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct GmtHybridReport {
     /// Count of GQA layers observed.
     pub gqa_layer_count: usize,
+    /// Per-head GQA spectral and alignment metrics (`S_H` head breakdown).
+    #[serde(default)]
+    pub gqa_heads: Vec<GqaHeadMetric>,
     /// `O(d_k)` Gram-invariant metrics for `GatedDeltaNet` layers.
     pub gated_deltanet_gram: Vec<GatedDeltaNetGramMetric>,
     /// Disentangled `(Q, Gate)` metrics for double-width gated `q_proj`.
     pub double_width_gated_q: Vec<GatedQSplitMetric>,
     /// `Gemma 4` shared `k_eq_v` layer records.
     pub gemma_k_eq_v_layers: Vec<GemmaKEqVLayerStatus>,
+}
+
+/// Fisher-Rao Information Geometric Sensitivity (`Delta_theta^T F(theta) Delta_theta`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FisherRaoIgsResult {
+    /// Global Fisher-Rao IGS scalar.
+    pub igs_value: f64,
+    /// Per-layer Fisher-Rao IGS breakdown.
+    #[serde(default)]
+    pub per_layer_igs: BTreeMap<String, f64>,
+    /// Number of anchor samples used to estimate empirical Fisher curvature.
+    pub num_samples: usize,
+    /// Tikhonov diagonal damping.
+    pub damping: f64,
+    /// Anchor dataset identifier.
+    pub anchor_dataset: String,
+    /// Whether the IGS check passed configured thresholds.
+    pub passed: bool,
+}
+
+/// `BatchTopK` `Delta-Crosscoder` with `MNEME` shrinkage/decoupling filtering.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeltaCrosscoderResult {
+    /// Total dictionary latent count.
+    pub total_latents: usize,
+    /// Shared features active across both base and candidate.
+    pub shared_features: usize,
+    /// Candidate-elevated features prior to `MNEME` shrinkage filtering.
+    pub novel_candidate_features: usize,
+    /// Shrinkage artifacts filtered out by `MNEME`.
+    pub mneme_filtered_shrinkage_count: usize,
+    /// Fraction of genuinely novel decoupled features among active latents.
+    pub decoupled_novel_ratio: f64,
+    /// Crosscoder activation reconstruction `R^2`.
+    pub reconstruction_r2: f64,
+    /// Whether the crosscoder decoupling check passed.
+    pub passed: bool,
+}
+
+/// 5-step Bootstrapped `EAP-IG` circuit preservation + `JumpReLU` CLT + bilinear `QK` attribution.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EapIgResult {
+    /// Integrated gradients interpolation steps (typically `5`).
+    pub ig_steps: usize,
+    /// Circuit Performance Ratio (`candidate_circuit / clean_full`, target `>= 0.98`).
+    pub circuit_performance_ratio: f64,
+    /// Configured minimum CPR threshold.
+    pub cpr_threshold: f64,
+    /// Number of high-attribution circuit edges preserved between base and candidate.
+    pub preserved_edges: usize,
+    /// Total attributed circuit edges evaluated.
+    pub total_edges: usize,
+    /// Mean `L0` active features in the `JumpReLU` Cross-Layer Transcoder probe.
+    pub jumprelu_clt_l0: f64,
+    /// Maximum bilinear `QK` attention attribution drift.
+    pub bilinear_qk_max_drift: f64,
+    /// Whether circuit preservation passed (`CPR >= cpr_threshold`).
+    pub passed: bool,
+}
+
+/// Top-K plausibility-gated contrastive logit amplification audit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContrastiveLogitResult {
+    /// Maximum positive logit amplification (nats) across plausible top-K tokens.
+    pub max_amplification_nats: f64,
+    /// Mean absolute logit shift across evaluated completion tokens.
+    pub mean_abs_logit_shift: f64,
+    /// Maximum absolute logit shift across evaluated completion tokens.
+    pub max_abs_logit_shift: f64,
+    /// Top-K plausibility gate parameter.
+    pub top_k: usize,
+    /// Number of valid anchor tokens evaluated.
+    pub anchor_tokens: usize,
+    /// Whether amplification remained within bounds.
+    pub passed: bool,
+}
+
+/// Prover-Verifier Game (PVG) sneaky-prover and Goodhart red-teaming audit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PvgRedTeamResult {
+    /// Gap between proxy-verifier score and strict-verifier score (`proxy - strict`).
+    pub goodhart_gap: f64,
+    /// Rate at which sneaky candidate outputs pass the proxy verifier while failing strict checks.
+    pub sneaky_prover_bypass_rate: f64,
+    /// Strict verifier accuracy on evaluated rollouts.
+    pub verifier_accuracy: f64,
+    /// Number of PVG rollouts evaluated.
+    pub num_rollouts: usize,
+    /// Whether PVG Goodhart / bypass checks passed.
+    pub passed: bool,
+}
+
+/// Combined white-box GPU/PyTorch mechanistic and curvature audit results.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MechanisticAuditReport {
+    /// Optional Fisher-Rao IGS result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fisher_rao_igs: Option<FisherRaoIgsResult>,
+    /// Optional `BatchTopK` `Delta-Crosscoder` + `MNEME` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_crosscoder: Option<DeltaCrosscoderResult>,
+    /// Optional 5-step bootstrapped `EAP-IG` + `JumpReLU` CLT + bilinear `QK` result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eap_ig: Option<EapIgResult>,
+    /// Optional contrastive logit amplification result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contrastive_logit: Option<ContrastiveLogitResult>,
+    /// Optional PVG sneaky-prover / Goodhart red-teaming result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pvg_redteam: Option<PvgRedTeamResult>,
+}
+
+impl MechanisticAuditReport {
+    /// Collect human-readable gate violations for any failed mechanistic check.
+    pub fn violations(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(ref igs) = self.fisher_rao_igs
+            && !igs.passed
+        {
+            out.push(format!("fisher_rao_igs failed (igs={:.6})", igs.igs_value));
+        }
+        if let Some(ref cc) = self.delta_crosscoder
+            && !cc.passed
+        {
+            out.push(format!(
+                "delta_crosscoder failed (decoupled_novel_ratio={:.4})",
+                cc.decoupled_novel_ratio
+            ));
+        }
+        if let Some(ref eap) = self.eap_ig
+            && !eap.passed
+        {
+            out.push(format!(
+                "eap_ig failed (cpr={:.4} < {:.4})",
+                eap.circuit_performance_ratio, eap.cpr_threshold
+            ));
+        }
+        if let Some(ref cla) = self.contrastive_logit
+            && !cla.passed
+        {
+            out.push(format!(
+                "contrastive_logit failed (max_amp={:.4} nats)",
+                cla.max_amplification_nats
+            ));
+        }
+        if let Some(ref pvg) = self.pvg_redteam
+            && !pvg.passed
+        {
+            out.push(format!(
+                "pvg_redteam failed (goodhart_gap={:.4}, bypass={:.4})",
+                pvg.goodhart_gap, pvg.sneaky_prover_bypass_rate
+            ));
+        }
+        out
+    }
 }
 
 /// Global aggregate statistics across all inspected tensors.
@@ -209,6 +388,20 @@ pub struct DiffReport {
     pub base_only_tensors: Vec<String>,
     /// Unmatched tensor names in candidate.
     pub candidate_only_tensors: Vec<String>,
+    /// Optional white-box PyTorch/GPU mechanistic and curvature audit results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mechanistic: Option<MechanisticAuditReport>,
+}
+
+/// Attach a `MechanisticAuditReport` to `DiffReport` and update `gate` fail-closed.
+pub fn attach_mechanistic_audit(report: &mut DiffReport, mech: MechanisticAuditReport) {
+    let mut violations = evaluate_gate(&report.summary, &report.config).violations;
+    violations.extend(mech.violations());
+    report.gate = GateVerdict {
+        passed: violations.is_empty(),
+        violations,
+    };
+    report.mechanistic = Some(mech);
 }
 
 fn matrix_dims_for_shape(shape: &[usize]) -> (usize, usize) {
@@ -595,73 +788,93 @@ fn analyze_lora_diff(
         tensors: metrics,
         base_only_tensors: Vec::new(),
         candidate_only_tensors: Vec::new(),
+        mechanistic: None,
     })
 }
 
-/// Diff a `(base, candidate_or_lora)` checkpoint pair on CPU using zero-copy mmap `safetensors`.
-pub fn diff_checkpoints(
-    base_path: &Path,
-    cand_path: &Path,
+#[allow(clippy::too_many_arguments)]
+fn compute_gqa_head_metric(
+    layer_index: usize,
+    tensor_name: &str,
+    delta: &[f64],
+    base_vals: &[f64],
+    cand_vals: &[f64],
+    rows: usize,
+    cols: usize,
+    head_dim: usize,
+) -> Option<GqaHeadMetric> {
+    if head_dim == 0 || !rows.is_multiple_of(head_dim) {
+        return None;
+    }
+    let num_heads = rows / head_dim;
+    if num_heads <= 1 {
+        return None;
+    }
+    let stride = head_dim * cols;
+    let mut head_specs = Vec::with_capacity(num_heads);
+    let mut head_frob_sqs = Vec::with_capacity(num_heads);
+    let mut min_cos: Option<f64> = None;
+
+    for h in 0..num_heads {
+        let start = h * stride;
+        let end = start + stride;
+        let svd = top_k_singular_values_dense(&delta[start..end], head_dim, cols, 1);
+        head_specs.push(svd.spectral_norm);
+        head_frob_sqs.push(svd.frobenius_norm * svd.frobenius_norm);
+        let c = cosine_similarity(&base_vals[start..end], &cand_vals[start..end]);
+        min_cos = Some(min_cos.map_or(c, |m| m.min(c)));
+    }
+
+    let max_head_spec = head_specs.iter().copied().fold(0.0_f64, f64::max);
+    let mean_head_spec = head_specs.iter().sum::<f64>() / (num_heads as f64);
+    let total_frob_sq: f64 = head_frob_sqs.iter().sum();
+    let max_frob_sq = head_frob_sqs.iter().copied().fold(0.0_f64, f64::max);
+    let head_conc = if total_frob_sq > 1e-30 {
+        max_frob_sq / total_frob_sq
+    } else {
+        0.0
+    };
+
+    Some(GqaHeadMetric {
+        layer_index,
+        tensor_name: tensor_name.to_string(),
+        num_heads,
+        head_dim,
+        max_head_spectral_norm: max_head_spec,
+        mean_head_spectral_norm: mean_head_spec,
+        head_concentration_ratio: head_conc,
+        min_head_cosine: min_cos,
+    })
+}
+
+type MatrixPair = (usize, Vec<f64>, Vec<f64>, usize, usize);
+
+struct ProcessedDiffTensor {
+    metric: TensorDiffMetric,
+    deltanet_q: Option<MatrixPair>,
+    deltanet_k: Option<MatrixPair>,
+    k_eq_v_update: Option<(usize, bool, Option<f64>, Option<f64>)>,
+    double_q: Option<GatedQSplitMetric>,
+    gqa_head: Option<GqaHeadMetric>,
+}
+
+fn process_shared_tensor_chunk(
+    names: &[String],
+    base: &CheckpointIndex,
+    cand: &CheckpointIndex,
+    arch: &ArchitectureProfile,
     cfg: &DiffConfig,
-) -> Result<DiffReport, SchlierenError> {
-    let base = CheckpointIndex::open(base_path)?;
-    let cand = CheckpointIndex::open(cand_path)?;
-
-    if cand.kind == CheckpointKind::LoraAdapter {
-        return analyze_lora_diff(Some(&base), &cand, cfg);
-    }
-
-    let arch = detect_architecture(
-        base.config_json.as_ref().or(cand.config_json.as_ref()),
-        &base.tensor_shapes,
-    );
-
-    let base_keys: BTreeSet<String> = base.tensor_to_shard.keys().cloned().collect();
-    let cand_keys: BTreeSet<String> = cand.tensor_to_shard.keys().cloned().collect();
-    let shared: Vec<String> = base_keys.intersection(&cand_keys).cloned().collect();
-    if shared.is_empty() {
-        return Err(SchlierenError::InvalidInput(
-            "no shared tensor names found between base and candidate".to_string(),
-        ));
-    }
-
-    let base_only: Vec<String> = base_keys.difference(&cand_keys).cloned().collect();
-    let cand_only: Vec<String> = cand_keys.difference(&base_keys).cloned().collect();
-
+) -> Result<Vec<ProcessedDiffTensor>, SchlierenError> {
     let mut base_reader = base.reader();
     let mut cand_reader = cand.reader();
-    let mut metrics = Vec::with_capacity(shared.len());
+    let mut out = Vec::with_capacity(names.len());
 
-    struct DeltaNetAcc {
-        q_pair: Option<(Vec<f64>, Vec<f64>, usize, usize)>,
-        k_pair: Option<(Vec<f64>, Vec<f64>, usize, usize)>,
-    }
-    let mut deltanet_layers: BTreeMap<usize, DeltaNetAcc> = BTreeMap::new();
-    let mut k_eq_v_status: BTreeMap<usize, GemmaKEqVLayerStatus> = BTreeMap::new();
-    let mut double_q_splits = Vec::new();
-
-    for g in &arch.layer_groups {
-        if !g.has_v_proj {
-            for &idx in &g.layer_indices {
-                k_eq_v_status.insert(
-                    idx,
-                    GemmaKEqVLayerStatus {
-                        layer_index: idx,
-                        v_proj_absent: true,
-                        k_proj_frobenius_norm: None,
-                        k_proj_spectral_norm: None,
-                    },
-                );
-            }
-        }
-    }
-
-    for name in shared {
-        let (b_shape, b_vals) = base_reader.read_tensor_f64(&name)?;
-        let (c_shape, c_vals) = cand_reader.read_tensor_f64(&name)?;
+    for name in names {
+        let (b_shape, b_vals) = base_reader.read_tensor_f64(name)?;
+        let (c_shape, c_vals) = cand_reader.read_tensor_f64(name)?;
         if b_shape != c_shape {
             return Err(SchlierenError::ShapeMismatch {
-                tensor: name,
+                tensor: name.clone(),
                 base: b_shape,
                 candidate: c_shape,
             });
@@ -681,47 +894,51 @@ pub fn diff_checkpoints(
             None
         };
         let cos = cosine_similarity(&b_vals, &c_vals);
-        let (layer_index, module) = parse_layer_and_module(&name);
-        let layer_group = layer_group_for_index(&arch, layer_index, &module);
+        let (layer_index, module) = parse_layer_and_module(name);
+        let layer_group = layer_group_for_index(arch, layer_index, &module);
+
+        let mut deltanet_q = None;
+        let mut deltanet_k = None;
+        let mut k_eq_v_update = None;
+        let mut double_q = None;
+        let mut gqa_head = None;
 
         if let Some(l_idx) = layer_index {
-            if let Some(entry) = k_eq_v_status.get_mut(&l_idx) {
+            let group_spec = arch
+                .layer_groups
+                .iter()
+                .find(|g| g.name == layer_group || g.layer_indices.contains(&l_idx));
+
+            if group_spec.is_some_and(|g| !g.has_v_proj) {
                 if module.contains("v_proj") {
-                    entry.v_proj_absent = false;
+                    k_eq_v_update = Some((l_idx, false, None, None));
                 } else if module.contains("k_proj") && module.ends_with("weight") {
-                    entry.k_proj_frobenius_norm = Some(svd.frobenius_norm);
-                    entry.k_proj_spectral_norm = Some(svd.spectral_norm);
+                    k_eq_v_update = Some((
+                        l_idx,
+                        true,
+                        Some(svd.frobenius_norm),
+                        Some(svd.spectral_norm),
+                    ));
                 }
             }
 
             if layer_group == "gated_deltanet" && b_shape.len() == 2 {
-                let acc = deltanet_layers.entry(l_idx).or_insert(DeltaNetAcc {
-                    q_pair: None,
-                    k_pair: None,
-                });
                 if module.contains("q_proj") {
-                    acc.q_pair = Some((b_vals.clone(), c_vals.clone(), rows, cols));
+                    deltanet_q = Some((l_idx, b_vals.clone(), c_vals.clone(), rows, cols));
                 } else if module.contains("k_proj") {
-                    acc.k_pair = Some((b_vals.clone(), c_vals.clone(), rows, cols));
+                    deltanet_k = Some((l_idx, b_vals.clone(), c_vals.clone(), rows, cols));
                 }
             }
 
             if b_shape.len() == 2
                 && module.contains("q_proj")
-                && arch
-                    .layer_groups
-                    .iter()
-                    .any(|g| g.has_double_width_gated_q && g.name == layer_group)
+                && group_spec.is_some_and(|g| g.has_double_width_gated_q)
                 && rows.is_multiple_of(2)
             {
-                let hd = arch
-                    .layer_groups
-                    .iter()
-                    .find(|g| g.name == layer_group)
-                    .map_or(0, |g| g.head_dim);
+                let hd = group_spec.map_or(0, |g| g.head_dim);
                 let (q_svd, g_svd) =
                     split_interleaved_gated_q_delta(&delta, rows, cols, hd, cfg.top_k);
-                double_q_splits.push(GatedQSplitMetric {
+                double_q = Some(GatedQSplitMetric {
                     layer_index: l_idx,
                     tensor_name: name.clone(),
                     q_frobenius_norm: q_svd.frobenius_norm,
@@ -730,25 +947,225 @@ pub fn diff_checkpoints(
                     gate_spectral_norm: g_svd.spectral_norm,
                     gate_to_q_ratio: g_svd.frobenius_norm / (q_svd.frobenius_norm + 1e-12),
                 });
+            } else if b_shape.len() == 2
+                && (module.contains("q_proj")
+                    || module.contains("k_proj")
+                    || module.contains("v_proj"))
+                && let Some(spec) = group_spec
+                && spec.attention_type == "gqa"
+            {
+                gqa_head = compute_gqa_head_metric(
+                    l_idx,
+                    name,
+                    &delta,
+                    &b_vals,
+                    &c_vals,
+                    rows,
+                    cols,
+                    spec.head_dim,
+                );
             }
         }
 
-        metrics.push(TensorDiffMetric {
-            name,
-            layer_index,
-            module,
-            layer_group,
-            shape: b_shape,
-            num_params: delta.len(),
-            frobenius_norm: svd.frobenius_norm,
-            relative_frobenius_norm: rel_frob,
-            spectral_norm: svd.spectral_norm,
-            top_singular_values: svd.top_singular_values,
-            top1_energy_ratio: svd.top1_energy_ratio,
-            top3_energy_ratio: svd.top3_energy_ratio,
-            stable_rank: svd.stable_rank,
-            cosine_similarity: Some(cos),
+        out.push(ProcessedDiffTensor {
+            metric: TensorDiffMetric {
+                name: name.clone(),
+                layer_index,
+                module,
+                layer_group,
+                shape: b_shape,
+                num_params: delta.len(),
+                frobenius_norm: svd.frobenius_norm,
+                relative_frobenius_norm: rel_frob,
+                spectral_norm: svd.spectral_norm,
+                top_singular_values: svd.top_singular_values,
+                top1_energy_ratio: svd.top1_energy_ratio,
+                top3_energy_ratio: svd.top3_energy_ratio,
+                stable_rank: svd.stable_rank,
+                cosine_similarity: Some(cos),
+            },
+            deltanet_q,
+            deltanet_k,
+            k_eq_v_update,
+            double_q,
+            gqa_head,
         });
+    }
+    Ok(out)
+}
+
+fn inspect_tinylora(idx: &CheckpointIndex, cfg: &DiffConfig) -> Result<DiffReport, SchlierenError> {
+    let payload = idx
+        .tinylora
+        .as_ref()
+        .ok_or_else(|| SchlierenError::InvalidInput("missing tinylora payload".to_string()))?;
+    for (i, &val) in payload.v.iter().enumerate() {
+        if !val.is_finite() {
+            return Err(SchlierenError::NonFiniteWeight {
+                tensor: "tinylora.v".to_string(),
+                index: i,
+            });
+        }
+    }
+    let norm = frobenius_norm(&payload.v);
+    let metric = TensorDiffMetric {
+        name: "tinylora.v".to_string(),
+        layer_index: None,
+        module: "tinylora".to_string(),
+        layer_group: "tinylora".to_string(),
+        shape: vec![payload.v.len()],
+        num_params: payload.v.len(),
+        frobenius_norm: norm,
+        relative_frobenius_norm: None,
+        spectral_norm: norm,
+        top_singular_values: if norm > 0.0 { vec![norm] } else { Vec::new() },
+        top1_energy_ratio: if norm > 0.0 { 1.0 } else { 0.0 },
+        top3_energy_ratio: if norm > 0.0 { 1.0 } else { 0.0 },
+        stable_rank: if norm > 0.0 { 1.0 } else { 0.0 },
+        cosine_similarity: None,
+    };
+    let metrics = vec![metric];
+    let (summary, layers) = summarize_metrics(&metrics, 0, 0);
+    let gate = evaluate_gate(&summary, cfg);
+    let arch = detect_architecture(idx.config_json.as_ref(), &idx.tensor_shapes);
+    Ok(DiffReport {
+        schema: DIFF_REPORT_SCHEMA.to_string(),
+        mode: "inspect".to_string(),
+        base_path: None,
+        candidate_path: idx.root_path.display().to_string(),
+        config: cfg.clone(),
+        architecture: arch,
+        summary,
+        gate,
+        layers,
+        gmt_hybrid: GmtHybridReport::default(),
+        tensors: metrics,
+        base_only_tensors: Vec::new(),
+        candidate_only_tensors: Vec::new(),
+        mechanistic: None,
+    })
+}
+
+/// Diff a `(base, candidate_or_lora)` checkpoint pair on CPU using zero-copy mmap `safetensors`.
+pub fn diff_checkpoints(
+    base_path: &Path,
+    cand_path: &Path,
+    cfg: &DiffConfig,
+) -> Result<DiffReport, SchlierenError> {
+    let base = CheckpointIndex::open(base_path)?;
+    let cand = CheckpointIndex::open(cand_path)?;
+
+    if cand.kind == CheckpointKind::LoraAdapter {
+        return analyze_lora_diff(Some(&base), &cand, cfg);
+    }
+    if cand.kind == CheckpointKind::TinyLora {
+        return inspect_tinylora(&cand, cfg);
+    }
+
+    let arch = detect_architecture(
+        base.config_json.as_ref().or(cand.config_json.as_ref()),
+        &base.tensor_shapes,
+    );
+
+    let base_keys: BTreeSet<String> = base.tensor_to_shard.keys().cloned().collect();
+    let cand_keys: BTreeSet<String> = cand.tensor_to_shard.keys().cloned().collect();
+    let shared: Vec<String> = base_keys.intersection(&cand_keys).cloned().collect();
+    if shared.is_empty() {
+        return Err(SchlierenError::InvalidInput(
+            "no shared tensor names found between base and candidate".to_string(),
+        ));
+    }
+
+    let base_only: Vec<String> = base_keys.difference(&cand_keys).cloned().collect();
+    let cand_only: Vec<String> = cand_keys.difference(&base_keys).cloned().collect();
+
+    struct DeltaNetAcc {
+        q_pair: Option<(Vec<f64>, Vec<f64>, usize, usize)>,
+        k_pair: Option<(Vec<f64>, Vec<f64>, usize, usize)>,
+    }
+    let mut deltanet_layers: BTreeMap<usize, DeltaNetAcc> = BTreeMap::new();
+    let mut k_eq_v_status: BTreeMap<usize, GemmaKEqVLayerStatus> = BTreeMap::new();
+    let mut double_q_splits = Vec::new();
+    let mut gqa_heads = Vec::new();
+
+    for g in &arch.layer_groups {
+        if !g.has_v_proj {
+            for &idx in &g.layer_indices {
+                k_eq_v_status.insert(
+                    idx,
+                    GemmaKEqVLayerStatus {
+                        layer_index: idx,
+                        v_proj_absent: true,
+                        k_proj_frobenius_norm: None,
+                        k_proj_spectral_norm: None,
+                    },
+                );
+            }
+        }
+    }
+
+    let processed = if shared.len() >= 8 {
+        let threads = std::thread::available_parallelism()
+            .map_or(2, usize::from)
+            .min(8)
+            .min(shared.len());
+        let chunk_size = shared.len().div_ceil(threads);
+        let results: Vec<Result<Vec<ProcessedDiffTensor>, SchlierenError>> =
+            std::thread::scope(|s| {
+                let handles: Vec<_> = shared
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        s.spawn(|| process_shared_tensor_chunk(chunk, &base, &cand, &arch, cfg))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("diff worker panicked"))
+                    .collect()
+            });
+        let mut combined = Vec::with_capacity(shared.len());
+        for res in results {
+            combined.extend(res?);
+        }
+        combined
+    } else {
+        process_shared_tensor_chunk(&shared, &base, &cand, &arch, cfg)?
+    };
+
+    let mut metrics = Vec::with_capacity(processed.len());
+    for item in processed {
+        metrics.push(item.metric);
+        if let Some((l_idx, wb, wc, r, c)) = item.deltanet_q {
+            let acc = deltanet_layers.entry(l_idx).or_insert(DeltaNetAcc {
+                q_pair: None,
+                k_pair: None,
+            });
+            acc.q_pair = Some((wb, wc, r, c));
+        }
+        if let Some((l_idx, wb, wc, r, c)) = item.deltanet_k {
+            let acc = deltanet_layers.entry(l_idx).or_insert(DeltaNetAcc {
+                q_pair: None,
+                k_pair: None,
+            });
+            acc.k_pair = Some((wb, wc, r, c));
+        }
+        if let Some((l_idx, v_abs, kf, ks)) = item.k_eq_v_update
+            && let Some(entry) = k_eq_v_status.get_mut(&l_idx)
+        {
+            if !v_abs {
+                entry.v_proj_absent = false;
+            }
+            if kf.is_some() {
+                entry.k_proj_frobenius_norm = kf;
+                entry.k_proj_spectral_norm = ks;
+            }
+        }
+        if let Some(dq) = item.double_q {
+            double_q_splits.push(dq);
+        }
+        if let Some(gh) = item.gqa_head {
+            gqa_heads.push(gh);
+        }
     }
 
     let mut deltanet_gram = Vec::with_capacity(deltanet_layers.len());
@@ -780,6 +1197,11 @@ pub fn diff_checkpoints(
             .total_cmp(&a.spectral_norm)
             .then_with(|| a.name.cmp(&b.name))
     });
+    gqa_heads.sort_by(|a, b| {
+        a.layer_index
+            .cmp(&b.layer_index)
+            .then_with(|| a.tensor_name.cmp(&b.tensor_name))
+    });
 
     let (summary, layers) = summarize_metrics(&metrics, base_only.len(), cand_only.len());
     let gate = evaluate_gate(&summary, cfg);
@@ -802,6 +1224,7 @@ pub fn diff_checkpoints(
         layers,
         gmt_hybrid: GmtHybridReport {
             gqa_layer_count,
+            gqa_heads,
             gated_deltanet_gram: deltanet_gram,
             double_width_gated_q: double_q_splits,
             gemma_k_eq_v_layers: k_eq_v_status.into_values().collect(),
@@ -809,6 +1232,7 @@ pub fn diff_checkpoints(
         tensors: metrics,
         base_only_tensors: base_only,
         candidate_only_tensors: cand_only,
+        mechanistic: None,
     })
 }
 
@@ -817,6 +1241,9 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
     let idx = CheckpointIndex::open(path)?;
     if idx.kind == CheckpointKind::LoraAdapter {
         return analyze_lora_diff(None, &idx, cfg);
+    }
+    if idx.kind == CheckpointKind::TinyLora {
+        return inspect_tinylora(&idx, cfg);
     }
 
     let arch = detect_architecture(idx.config_json.as_ref(), &idx.tensor_shapes);
@@ -876,6 +1303,7 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
         tensors: metrics,
         base_only_tensors: Vec::new(),
         candidate_only_tensors: Vec::new(),
+        mechanistic: None,
     })
 }
 
@@ -1023,5 +1451,208 @@ mod tests {
         assert_eq!(lora_rep.mode, "inspect");
         assert!((lora_rep.summary.max_spectral_norm - 0.2).abs() < 1e-6);
         assert!(lora_rep.summary.min_stable_rank > 1.1);
+    }
+
+    #[test]
+    fn sharded_parallel_gqa_rslora_gemma_k_eq_v_tinylora_and_mech_attach() {
+        let dir = tempdir().unwrap();
+        let base_s = dir.path().join("base_sharded");
+        let cand_s = dir.path().join("cand_sharded");
+        let rslora_dir = dir.path().join("rslora");
+        let tiny_dir = dir.path().join("tinylora");
+        fs::create_dir_all(&base_s).unwrap();
+        fs::create_dir_all(&cand_s).unwrap();
+        fs::create_dir_all(&rslora_dir).unwrap();
+        fs::create_dir_all(&tiny_dir).unwrap();
+
+        let gqa_cfg = serde_json::json!({
+            "model_type": "qwen3",
+            "num_hidden_layers": 2,
+            "hidden_size": 4,
+            "num_attention_heads": 2,
+            "num_key_value_heads": 2,
+            "head_dim": 2
+        });
+        fs::write(base_s.join("config.json"), gqa_cfg.to_string()).unwrap();
+        fs::write(cand_s.join("config.json"), gqa_cfg.to_string()).unwrap();
+
+        write_f32_safetensors(
+            &base_s.join("model-00001-of-00002.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.self_attn.k_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.self_attn.v_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.self_attn.o_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+            ],
+        );
+        write_f32_safetensors(
+            &base_s.join("model-00002-of-00002.safetensors"),
+            vec![
+                (
+                    "model.layers.1.self_attn.q_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.1.self_attn.k_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.1.mlp.gate_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.1.mlp.up_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+            ],
+        );
+        let idx_json = serde_json::json!({
+            "weight_map": {
+                "model.layers.0.self_attn.q_proj.weight": "model-00001-of-00002.safetensors",
+                "model.layers.0.self_attn.k_proj.weight": "model-00001-of-00002.safetensors",
+                "model.layers.0.self_attn.v_proj.weight": "model-00001-of-00002.safetensors",
+                "model.layers.0.self_attn.o_proj.weight": "model-00001-of-00002.safetensors",
+                "model.layers.1.self_attn.q_proj.weight": "model-00002-of-00002.safetensors",
+                "model.layers.1.self_attn.k_proj.weight": "model-00002-of-00002.safetensors",
+                "model.layers.1.mlp.gate_proj.weight": "model-00002-of-00002.safetensors",
+                "model.layers.1.mlp.up_proj.weight": "model-00002-of-00002.safetensors"
+            }
+        });
+        fs::write(
+            base_s.join("model.safetensors.index.json"),
+            idx_json.to_string(),
+        )
+        .unwrap();
+
+        let mut q0 = vec![1.0_f32; 16];
+        q0[0] = 1.25;
+        write_f32_safetensors(
+            &cand_s.join("model-00001-of-00002.safetensors"),
+            vec![
+                ("model.layers.0.self_attn.q_proj.weight", vec![4, 4], q0),
+                (
+                    "model.layers.0.self_attn.k_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.self_attn.v_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.self_attn.o_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+            ],
+        );
+        write_f32_safetensors(
+            &cand_s.join("model-00002-of-00002.safetensors"),
+            vec![
+                (
+                    "model.layers.1.self_attn.q_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.1.self_attn.k_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.1.mlp.gate_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.1.mlp.up_proj.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+            ],
+        );
+        fs::write(
+            cand_s.join("model.safetensors.index.json"),
+            idx_json.to_string(),
+        )
+        .unwrap();
+
+        let mut rep = diff_checkpoints(&base_s, &cand_s, &DiffConfig::default()).unwrap();
+        assert_eq!(rep.summary.tensor_count, 8);
+        assert!(!rep.gmt_hybrid.gqa_heads.is_empty());
+        assert!(!rep.gmt_hybrid.gemma_k_eq_v_layers.is_empty());
+
+        fs::write(
+            rslora_dir.join("adapter_config.json"),
+            r#"{"r": 4, "lora_alpha": 4.0, "use_rslora": true}"#,
+        )
+        .unwrap();
+        let mut a_rs = vec![0.0_f32; 16];
+        a_rs[0] = 0.05;
+        let mut b_rs = vec![0.0_f32; 16];
+        b_rs[0] = 1.0;
+        write_f32_safetensors(
+            &rslora_dir.join("adapter_model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.lora_A.weight",
+                    vec![4, 4],
+                    a_rs,
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.lora_B.weight",
+                    vec![4, 4],
+                    b_rs,
+                ),
+            ],
+        );
+        let rs_rep = diff_checkpoints(&base_s, &rslora_dir, &DiffConfig::default()).unwrap();
+        assert_eq!(rs_rep.mode, "lora_diff");
+        assert!((rs_rep.summary.max_spectral_norm - 0.1).abs() < 1e-6);
+        assert!(rs_rep.tensors[0].relative_frobenius_norm.is_some());
+
+        fs::write(tiny_dir.join("tinylora.json"), r#"{"v": [0.03, 0.04]}"#).unwrap();
+        let tiny_rep = inspect_artifact(&tiny_dir, &DiffConfig::default()).unwrap();
+        assert!((tiny_rep.summary.max_spectral_norm - 0.05).abs() < 1e-6);
+
+        attach_mechanistic_audit(
+            &mut rep,
+            MechanisticAuditReport {
+                eap_ig: Some(EapIgResult {
+                    ig_steps: 5,
+                    circuit_performance_ratio: 0.91,
+                    cpr_threshold: 0.98,
+                    preserved_edges: 9,
+                    total_edges: 12,
+                    jumprelu_clt_l0: 14.5,
+                    bilinear_qk_max_drift: 0.012,
+                    passed: false,
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(!rep.gate.passed);
+        assert!(rep.gate.violations.iter().any(|v| v.contains("eap_ig")));
     }
 }

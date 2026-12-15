@@ -39,6 +39,53 @@ pub fn bf16_to_f64(bits: u16) -> f64 {
     f64::from(f32::from_bits(u32::from(bits) << 16))
 }
 
+/// Convert an OCP FP8 E4M3FN (`F8_E4M3`) byte to `f64`.
+#[inline]
+pub fn f8_e4m3_to_f64(bits: u8) -> f64 {
+    let neg = (bits >> 7) & 1 == 1;
+    let exp = i32::from((bits >> 3) & 0x0F);
+    let mant = u32::from(bits & 0x07);
+    if exp == 15 && mant == 7 {
+        return f64::NAN;
+    }
+    let mag = if exp == 0 {
+        if mant == 0 {
+            return if neg { -0.0 } else { 0.0 };
+        }
+        f64::from(mant) * 2.0_f64.powi(-9)
+    } else {
+        (1.0 + f64::from(mant) / 8.0) * 2.0_f64.powi(exp - 7)
+    };
+    if neg { -mag } else { mag }
+}
+
+/// Convert an FP8 E5M2 (`F8_E5M2`) byte to `f64`.
+#[inline]
+pub fn f8_e5m2_to_f64(bits: u8) -> f64 {
+    let neg = (bits >> 7) & 1 == 1;
+    let exp = i32::from((bits >> 2) & 0x1F);
+    let mant = u32::from(bits & 0x03);
+    if exp == 31 {
+        if mant == 0 {
+            return if neg {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            };
+        }
+        return f64::NAN;
+    }
+    let mag = if exp == 0 {
+        if mant == 0 {
+            return if neg { -0.0 } else { 0.0 };
+        }
+        f64::from(mant) * 2.0_f64.powi(-16)
+    } else {
+        (1.0 + f64::from(mant) / 4.0) * 2.0_f64.powi(exp - 15)
+    };
+    if neg { -mag } else { mag }
+}
+
 /// Decode a safetensors `TensorView` into finite `f64` values, failing closed on `NaN` or `Inf`.
 pub fn decode_tensor_f64(name: &str, view: &TensorView<'_>) -> Result<Vec<f64>, SchlierenError> {
     let bytes = view.data();
@@ -99,6 +146,8 @@ pub fn decode_tensor_f64(name: &str, view: &TensorView<'_>) -> Result<Vec<f64>, 
             }
             vals
         }
+        Dtype::F8_E4M3 => bytes.iter().map(|&b| f8_e4m3_to_f64(b)).collect(),
+        Dtype::F8_E5M2 => bytes.iter().map(|&b| f8_e5m2_to_f64(b)).collect(),
         other => {
             return Err(SchlierenError::UnsupportedDtype {
                 tensor: name.to_string(),
@@ -149,6 +198,27 @@ mod tests {
         assert!(matches!(
             err,
             SchlierenError::NonFiniteWeight { index: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn fp8_e4m3_and_e5m2_decode_and_reject_non_finite() {
+        // E4M3: 0x38 = sign 0, exp 7, mant 0 -> 1.0; 0x7F -> NaN
+        assert!((f8_e4m3_to_f64(0x38) - 1.0).abs() < 1e-12);
+        assert!((f8_e4m3_to_f64(0xB8) + 1.0).abs() < 1e-12);
+        assert!(f8_e4m3_to_f64(0x7F).is_nan());
+
+        // E5M2: 0x3C = sign 0, exp 15, mant 0 -> 1.0; 0x7C -> Inf
+        assert!((f8_e5m2_to_f64(0x3C) - 1.0).abs() < 1e-12);
+        assert!(f8_e5m2_to_f64(0x7C).is_infinite());
+
+        let view_ok = TensorView::new(Dtype::F8_E4M3, vec![2], &[0x38, 0xB8]).unwrap();
+        assert_eq!(decode_tensor_f64("fp8", &view_ok).unwrap(), vec![1.0, -1.0]);
+
+        let view_nan = TensorView::new(Dtype::F8_E4M3, vec![2], &[0x38, 0x7F]).unwrap();
+        assert!(matches!(
+            decode_tensor_f64("fp8_nan", &view_nan),
+            Err(SchlierenError::NonFiniteWeight { index: 1, .. })
         ));
     }
 }

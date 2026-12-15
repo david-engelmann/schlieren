@@ -4,10 +4,10 @@ use std::path::Path;
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use pyo3::prelude::*;
 use schlieren_core::{
-    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, SchlierenError, all_arch_presets,
-    blake3_hex, detect_architecture, diff_checkpoints, generate_ed25519_signing_key,
-    inspect_artifact, parse_signing_key_hex, sign_durer_mecheval_witness,
-    sign_mecheval_attestation, verify_mecheval_attestation,
+    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, MechanisticAuditReport,
+    SchlierenError, all_arch_presets, attach_mechanistic_audit, blake3_hex, detect_architecture,
+    diff_checkpoints, generate_ed25519_signing_key, inspect_artifact, parse_signing_key_hex,
+    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_mecheval_attestation,
 };
 use schlieren_report::{render_html_diff_card, render_json_report};
 
@@ -172,6 +172,17 @@ fn py_detect_architecture_json(config_json: &str) -> PyResult<String> {
 }
 
 #[pyfunction]
+#[pyo3(name = "merge_mechanistic_audit_json")]
+fn py_merge_mechanistic_audit_json(report_json: &str, mechanistic_json: &str) -> PyResult<String> {
+    let mut report: DiffReport =
+        serde_json::from_str(report_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let mech: MechanisticAuditReport =
+        serde_json::from_str(mechanistic_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    attach_mechanistic_audit(&mut report, mech);
+    render_json_report(&report).map_err(map_err)
+}
+
+#[pyfunction]
 #[pyo3(name = "blake3_hex")]
 fn py_blake3_hex(data: &[u8]) -> String {
     blake3_hex(data)
@@ -188,6 +199,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_sign_durer_mecheval_witness_json, m)?)?;
     m.add_function(wrap_pyfunction!(py_list_arch_presets_json, m)?)?;
     m.add_function(wrap_pyfunction!(py_detect_architecture_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_merge_mechanistic_audit_json, m)?)?;
     m.add_function(wrap_pyfunction!(py_blake3_hex, m)?)?;
     Ok(())
 }

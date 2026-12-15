@@ -8,7 +8,7 @@ from typing import Any
 
 from schlieren import _native
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -18,6 +18,7 @@ __all__ = [
     "generate_keypair",
     "inspect_artifact",
     "list_arch_presets",
+    "merge_mechanistic_audit",
     "render_html_card",
     "sign_attestation",
     "sign_durer_witness",
@@ -151,6 +152,16 @@ def detect_architecture(config: dict[str, Any] | str) -> dict[str, Any]:
     """Detect architecture profile from a HuggingFace config dictionary or JSON string."""
     cfg_json = config if isinstance(config, str) else json.dumps(config)
     return json.loads(_native.detect_architecture_json(cfg_json))
+
+
+def merge_mechanistic_audit(
+    report: dict[str, Any] | str,
+    mechanistic: dict[str, Any] | str,
+) -> dict[str, Any]:
+    """Attach a GPU `MechanisticAuditReport` to a `DiffReport` and re-evaluate its gate."""
+    rep_json = report if isinstance(report, str) else json.dumps(report)
+    mech_json = mechanistic if isinstance(mechanistic, str) else json.dumps(mechanistic)
+    return json.loads(_native.merge_mechanistic_audit_json(rep_json, mech_json))
 
 
 def blake3_hex(data: bytes) -> str:

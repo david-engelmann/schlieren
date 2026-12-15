@@ -1,4 +1,4 @@
-"""Cloud GPU / Colab Pro+ mechanistic and curvature audit backend interfaces (v0.2.0)."""
+"""Cloud GPU / Colab Pro+ mechanistic and curvature audit backend interfaces."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ class FisherRaoIgsSpec:
     anchor_dataset: str = "lmsys_pile_ood_slice"
     num_samples: int = 256
     damping: float = 1e-6
+    max_igs: float | None = None
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,8 @@ class DeltaCrosscoderSpec:
     top_k: int = 32
     expansion_factor: int = 8
     mneme_shrinkage_threshold: float = 0.05
+    train_steps: int = 40
+    max_decoupled_novel_ratio: float | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,7 @@ class PvgRedTeamSpec:
 
     num_rollouts: int = 64
     max_goodhart_gap: float = 0.05
+    max_bypass_rate: float = 0.05
 
 
 class GpuAuditBackend(Protocol):

@@ -7,10 +7,11 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use schlieren_core::{
-    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, SchlierenError, all_arch_presets,
-    detect_architecture, diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key,
-    get_arch_preset, inspect_artifact, load_signing_key, save_signing_key_hex,
-    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_mecheval_attestation,
+    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, MechanisticAuditReport,
+    SchlierenError, all_arch_presets, attach_mechanistic_audit, detect_architecture,
+    diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key, get_arch_preset,
+    inspect_artifact, load_signing_key, save_signing_key_hex, sign_durer_mecheval_witness,
+    sign_mecheval_attestation, verify_mecheval_attestation,
 };
 use schlieren_report::{render_json_report, write_html_diff_card};
 
@@ -85,6 +86,24 @@ enum Commands {
         /// Optional `schlieren-mecheval-v1` attestation JSON to display in the header badge.
         #[arg(long)]
         attestation: Option<PathBuf>,
+        /// Optional GPU mechanistic audit JSON to attach before rendering.
+        #[arg(long)]
+        mechanistic: Option<PathBuf>,
+    },
+    /// Attach GPU mechanistic audit results to a diff report and optionally render HTML5 card.
+    MergeAudit {
+        /// Path to a `schlieren-diff-v1` JSON report.
+        #[arg(long)]
+        report: PathBuf,
+        /// Path to a `MechanisticAuditReport` JSON emitted by the GPU backend.
+        #[arg(long)]
+        mechanistic: PathBuf,
+        /// Output merged JSON path (defaults to overwriting `--report`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional HTML5 Model Diff Card output path.
+        #[arg(long)]
+        html: Option<PathBuf>,
     },
     /// Generate a fresh Ed25519 MechEval signing keyfile (mode 0600 on Unix).
     Keygen {
@@ -229,8 +248,13 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             report_json,
             html,
             attestation,
+            mechanistic,
         } => {
-            let report: DiffReport = serde_json::from_slice(&fs::read(&report_json)?)?;
+            let mut report: DiffReport = serde_json::from_slice(&fs::read(&report_json)?)?;
+            if let Some(mp) = mechanistic {
+                let mech: MechanisticAuditReport = serde_json::from_slice(&fs::read(mp)?)?;
+                attach_mechanistic_audit(&mut report, mech);
+            }
             let att: Option<MechEvalAttestation> = match attestation {
                 Some(p) => Some(serde_json::from_slice(&fs::read(p)?)?),
                 None => None,
@@ -241,6 +265,19 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 serde_json::to_string_pretty(&serde_json::json!({ "html_path": out }))?
             );
             Ok(true)
+        }
+        Commands::MergeAudit {
+            report,
+            mechanistic,
+            out,
+            html,
+        } => {
+            let mut diff_rep: DiffReport = serde_json::from_slice(&fs::read(&report)?)?;
+            let mech: MechanisticAuditReport = serde_json::from_slice(&fs::read(&mechanistic)?)?;
+            attach_mechanistic_audit(&mut diff_rep, mech);
+            let out_json = out.unwrap_or(report);
+            emit_report_outputs(&diff_rep, Some(&out_json), html.as_ref())?;
+            Ok(diff_rep.gate.passed)
         }
         Commands::Keygen { out } => {
             let sk = generate_ed25519_signing_key()?;

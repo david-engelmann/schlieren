@@ -21,7 +21,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -51,7 +51,7 @@ jobs:
     name: Supply Chain Audit (cargo-deny)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
@@ -61,28 +61,51 @@ jobs:
           command: check advisories bans licenses sources
 
   python:
-    name: Python Wheel & Suite (${{ matrix.os }})
+    name: Python Wheel & Hygiene (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
       - name: Install build and test dependencies
         run: pip install "maturin>=1.8,<2.0" pytest ruff
       - name: Lint and format check Python
         run: |
-          ruff check python tests
-          ruff format --check python tests
-      - name: Build wheel and install into isolated venv
+          ruff check python tests examples
+          ruff format --check python tests examples
+      - name: Build wheel and install
         run: |
           maturin build --release --out dist -i python3.12
           pip install --force-reinstall dist/*.whl
-      - name: Run pytest suite
-        run: pytest -v -p no:cacheprovider tests
+      - name: Run native and hygiene tests
+        run: pytest -v -p no:cacheprovider tests/test_native_e2e.py tests/test_repo_hygiene.py
+      - name: Run zero-download demo script
+        run: python examples/demo_diff.py
+
+  torch-audits:
+    name: PyTorch Mechanistic Audits (CPU Torch, Zero Skips)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install CPU PyTorch and schlieren wheel
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch>=2.5"
+          pip install "maturin>=1.8,<2.0" pytest
+          maturin build --release --out dist -i python3.12
+          pip install --force-reinstall dist/*.whl
+      - name: Run all 5 PyTorch mechanistic audit tests without skips
+        run: |
+          pytest -v -p no:cacheprovider --junitxml=torch-junit.xml tests/test_torch_audits.py
+          python3 -c "import xml.etree.ElementTree as ET; root = ET.parse('torch-junit.xml').getroot(); suites = [root] if root.tag == 'testsuite' else list(root.findall('testsuite')); tests = sum(int(s.attrib['tests']) for s in suites); skipped = sum(int(s.attrib['skipped']) for s in suites); print(f'torch tests={tests} skipped={skipped}'); assert tests > 0 and skipped == 0"

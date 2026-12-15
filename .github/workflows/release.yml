@@ -11,34 +11,64 @@ permissions:
   id-token: write
 
 jobs:
+  pypi-build:
+    name: Build Python Wheels (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64-aarch64
+            os: ubuntu-latest
+          - name: macos-arm64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu,aarch64-apple-darwin
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build Linux manylinux2014 wheels + sdist
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          pip install "maturin[zig]>=1.8,<2.0"
+          maturin sdist --out dist
+          maturin build --release --locked --zig --compatibility manylinux2014 --out dist -i python3.12
+          maturin build --release --locked --zig --compatibility manylinux2014 --target aarch64-unknown-linux-gnu --out dist -i python3.12
+          python3 -m venv /tmp/wheel-smoke
+          /tmp/wheel-smoke/bin/pip install dist/*manylinux*x86_64*.whl
+          cd /tmp
+          /tmp/wheel-smoke/bin/python -c "import schlieren; print(schlieren.__version__, schlieren.blake3_hex(b'schlieren'))"
+      - name: Build macOS arm64 wheel
+        if: matrix.os == 'macos-latest'
+        run: |
+          pip install "maturin>=1.8,<2.0"
+          maturin build --release --locked --target aarch64-apple-darwin --out dist -i python3.12
+          python3 -m venv /tmp/wheel-smoke
+          /tmp/wheel-smoke/bin/pip install dist/*.whl
+          cd /tmp
+          /tmp/wheel-smoke/bin/python -c "import schlieren; print(schlieren.__version__, schlieren.blake3_hex(b'schlieren'))"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pypi-${{ matrix.name }}
+          path: dist/*
+
   pypi:
-    name: Build & Publish Python Package (PyPI)
+    name: Publish Python Package (PyPI)
+    needs: [pypi-build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/schlieren
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v8.0.2
         with:
-          targets: aarch64-unknown-linux-gnu
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Maturin + Zig cross-build tooling
-        run: pip install "maturin[zig]>=1.8,<2.0"
-      - name: Build sdist and manylinux2014 abi3 wheels (x86_64 + aarch64)
-        run: |
-          maturin sdist --out dist
-          maturin build --release --locked --zig --compatibility manylinux2014 --out dist -i python3.12
-          maturin build --release --locked --zig --compatibility manylinux2014 --target aarch64-unknown-linux-gnu --out dist -i python3.12
-          ls -la dist/
-      - name: Smoke-test compiled wheel in isolated venv
-        run: |
-          python3 -m venv /tmp/wheel-smoke
-          /tmp/wheel-smoke/bin/pip install dist/*manylinux*x86_64*.whl
-          cd /tmp
-          /tmp/wheel-smoke/bin/python -c "import schlieren; print(schlieren.__version__, schlieren.blake3_hex(b'schlieren'))"
+          path: dist
+          merge-multiple: true
+      - name: List artifacts to publish
+        run: ls -la dist/
       - name: Publish to PyPI via Trusted Publisher OIDC
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
@@ -51,7 +81,7 @@ jobs:
       name: crates
       url: https://crates.io/crates/schlieren
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - name: Authenticate with crates.io via Trusted Publishing (OIDC)
         id: crates-auth
@@ -91,7 +121,7 @@ jobs:
     needs: [pypi, crates]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -110,7 +140,7 @@ jobs:
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release CLI binary
         run: cargo build --release --locked -p schlieren

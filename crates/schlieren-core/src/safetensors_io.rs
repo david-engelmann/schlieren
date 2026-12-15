@@ -111,8 +111,17 @@ pub enum CheckpointKind {
     SingleFile,
     /// Multi-shard checkpoint indexed by `model.safetensors.index.json`.
     ShardedCheckpoint,
-    /// PEFT LoRA adapter (`adapter_model.safetensors` + optional `adapter_config.json`).
+    /// PEFT LoRA / DoRA adapter (`adapter_model.safetensors` + optional `adapter_config.json`).
     LoraAdapter,
+    /// TinyLoRA scalar-vector adapter (`tinylora.json`).
+    TinyLora,
+}
+
+/// Parsed TinyLoRA vector payload from `tinylora.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TinyLoraPayload {
+    /// Learnable projection coefficient vector `v`.
+    pub v: Vec<f64>,
 }
 
 /// Parsed PEFT LoRA adapter hyperparameters from `adapter_config.json`.
@@ -166,6 +175,8 @@ pub struct CheckpointIndex {
     pub config_json: Option<serde_json::Value>,
     /// Optional LoRA `adapter_config.json` metadata.
     pub lora_config: Option<LoraConfig>,
+    /// Optional TinyLoRA payload when `kind == CheckpointKind::TinyLora`.
+    pub tinylora: Option<TinyLoraPayload>,
     /// Mapping from tensor name to the shard path holding that tensor.
     pub tensor_to_shard: BTreeMap<String, PathBuf>,
     /// Mapping from tensor name to shape.
@@ -249,6 +260,21 @@ impl CheckpointIndex {
         } else {
             None
         };
+
+        let tinylora_file = path.join("tinylora.json");
+        if tinylora_file.is_file() {
+            let payload: TinyLoraPayload = serde_json::from_slice(&fs::read(&tinylora_file)?)?;
+            return Ok(Self {
+                root_path: path.to_path_buf(),
+                kind: CheckpointKind::TinyLora,
+                config_json,
+                lora_config: None,
+                tinylora: Some(payload),
+                tensor_to_shard: BTreeMap::new(),
+                tensor_shapes: BTreeMap::new(),
+                shard_paths: Vec::new(),
+            });
+        }
 
         let adapter_file = path.join("adapter_model.safetensors");
         if adapter_file.is_file() {
@@ -384,6 +410,7 @@ impl CheckpointIndex {
             kind,
             config_json,
             lora_config,
+            tinylora: None,
             tensor_to_shard,
             tensor_shapes,
             shard_paths,

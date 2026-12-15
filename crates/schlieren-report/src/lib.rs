@@ -308,6 +308,29 @@ pub fn render_html_diff_card(
     }
 
     let mut gmt_blocks = String::new();
+    if !report.gmt_hybrid.gqa_heads.is_empty() {
+        let mut rows = String::new();
+        for gh in &report.gmt_hybrid.gqa_heads {
+            let _ = write!(
+                rows,
+                "<tr><td>L{}</td><td class=\"mono\">{}</td><td>{} x {}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.4}</td><td class=\"num\">{}</td></tr>",
+                gh.layer_index,
+                escape_html(&gh.tensor_name),
+                gh.num_heads,
+                gh.head_dim,
+                gh.max_head_spectral_norm,
+                gh.mean_head_spectral_norm,
+                gh.head_concentration_ratio,
+                fmt_opt_f64(gh.min_head_cosine, 6),
+            );
+        }
+        let _ = write!(
+            gmt_blocks,
+            "<div class=\"subcard\"><h3>Per-Head GQA S_H Decomposition</h3>\
+            <table><thead><tr><th>Layer</th><th>Tensor</th><th>Heads</th><th>Max Head ||dW||_2</th><th>Mean Head ||dW||_2</th><th>Head Conc.</th><th>Min Head Cos</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div>"
+        );
+    }
     if !report.gmt_hybrid.gated_deltanet_gram.is_empty() {
         let mut rows = String::new();
         for g in &report.gmt_hybrid.gated_deltanet_gram {
@@ -381,6 +404,70 @@ pub fn render_html_diff_card(
             let _ = write!(violations_html, "<li>{}</li>", escape_html(v));
         }
         violations_html.push_str("</ul></div>");
+    }
+
+    let mut mech_panel = String::new();
+    if let Some(ref mech) = report.mechanistic {
+        let mut cards = String::new();
+        if let Some(ref igs) = mech.fisher_rao_igs {
+            let status = if igs.passed { "PASS" } else { "FAIL" };
+            let _ = write!(
+                cards,
+                "<div class=\"kpi\"><div class=\"kpi-label\">Fisher-Rao IGS ({status})</div><div class=\"kpi-val\">{:.6}</div><div class=\"muted\">samples: {} | {}</div></div>",
+                igs.igs_value,
+                igs.num_samples,
+                escape_html(&igs.anchor_dataset),
+            );
+        }
+        if let Some(ref cc) = mech.delta_crosscoder {
+            let status = if cc.passed { "PASS" } else { "FAIL" };
+            let _ = write!(
+                cards,
+                "<div class=\"kpi\"><div class=\"kpi-label\">Delta-Crosscoder + MNEME ({status})</div><div class=\"kpi-val\">{:.4}</div><div class=\"muted\">novel: {} | filtered: {} | R2: {:.3}</div></div>",
+                cc.decoupled_novel_ratio,
+                cc.novel_candidate_features,
+                cc.mneme_filtered_shrinkage_count,
+                cc.reconstruction_r2,
+            );
+        }
+        if let Some(ref eap) = mech.eap_ig {
+            let status = if eap.passed { "PASS" } else { "FAIL" };
+            let _ = write!(
+                cards,
+                "<div class=\"kpi\"><div class=\"kpi-label\">{}-step EAP-IG CPR ({status})</div><div class=\"kpi-val\">{:.4}</div><div class=\"muted\">edges: {}/{} | CLT L0: {:.1} | QK drift: {:.4}</div></div>",
+                eap.ig_steps,
+                eap.circuit_performance_ratio,
+                eap.preserved_edges,
+                eap.total_edges,
+                eap.jumprelu_clt_l0,
+                eap.bilinear_qk_max_drift,
+            );
+        }
+        if let Some(ref cla) = mech.contrastive_logit {
+            let status = if cla.passed { "PASS" } else { "FAIL" };
+            let _ = write!(
+                cards,
+                "<div class=\"kpi\"><div class=\"kpi-label\">Contrastive Logit Amp ({status})</div><div class=\"kpi-val\">{:.4} nats</div><div class=\"muted\">mean |dLogit|: {:.4} | top_k={}</div></div>",
+                cla.max_amplification_nats, cla.mean_abs_logit_shift, cla.top_k,
+            );
+        }
+        if let Some(ref pvg) = mech.pvg_redteam {
+            let status = if pvg.passed { "PASS" } else { "FAIL" };
+            let _ = write!(
+                cards,
+                "<div class=\"kpi\"><div class=\"kpi-label\">PVG Goodhart Gap ({status})</div><div class=\"kpi-val\">{:.4}</div><div class=\"muted\">bypass: {:.3} | acc: {:.3} | n={}</div></div>",
+                pvg.goodhart_gap,
+                pvg.sneaky_prover_bypass_rate,
+                pvg.verifier_accuracy,
+                pvg.num_rollouts,
+            );
+        }
+        if !cards.is_empty() {
+            let _ = write!(
+                mech_panel,
+                "<div class=\"panel\"><h2>White-Box Mechanistic &amp; Curvature Audits</h2><div class=\"kpis\">{cards}</div></div>"
+            );
+        }
     }
 
     let raw_json = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
@@ -473,6 +560,7 @@ th:hover {{ color: #e2e8f0; }}\n\
     <h2>GMT-Hybrid Symmetry Invariants (GQA count: {gqa_cnt})</h2>\n\
     {gmt_blocks}\n\
   </div>\n\
+  {mech_panel}\n\
   <div class=\"panel\">\n\
     <h2>Per-Tensor SVD &amp; Diff Geometry</h2>\n\
     <div class=\"controls\">\n\
@@ -646,6 +734,17 @@ mod tests {
             }],
             base_only_tensors: Vec::new(),
             candidate_only_tensors: Vec::new(),
+            mechanistic: Some(schlieren_core::MechanisticAuditReport {
+                fisher_rao_igs: Some(schlieren_core::FisherRaoIgsResult {
+                    igs_value: 0.012,
+                    per_layer_igs: Default::default(),
+                    num_samples: 64,
+                    damping: 1e-6,
+                    anchor_dataset: "lmsys_pile_ood".to_string(),
+                    passed: true,
+                }),
+                ..Default::default()
+            }),
         }
     }
 
@@ -659,5 +758,6 @@ mod tests {
         assert!(!html.contains("https://"));
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("Fisher-Rao IGS"));
     }
 }

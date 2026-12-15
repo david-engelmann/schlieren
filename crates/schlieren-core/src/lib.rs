@@ -1,5 +1,13 @@
 //! Zero-copy `safetensors` weight-diff geometry, `GMT-Hybrid` symmetry invariants,
 //! and Ed25519 `MechEval` attestations for open-weight model checkpoints.
+//!
+//! ```
+//! use schlieren_core::{DiffConfig, blake3_hex};
+//!
+//! let cfg = DiffConfig::default();
+//! assert_eq!(cfg.top_k, 3);
+//! assert_eq!(blake3_hex(b"schlieren").len(), 64);
+//! ```
 
 pub mod arch;
 pub mod attestation;
@@ -22,17 +30,19 @@ pub use attestation::{
     verify_hex, verify_mecheval_attestation,
 };
 pub use diff::{
-    DIFF_REPORT_SCHEMA, DiffConfig, DiffReport, DiffSummary, GateVerdict, GatedDeltaNetGramMetric,
-    GatedQSplitMetric, GemmaKEqVLayerStatus, GmtHybridReport, LayerSummary, TensorDiffMetric,
+    ContrastiveLogitResult, DIFF_REPORT_SCHEMA, DeltaCrosscoderResult, DiffConfig, DiffReport,
+    DiffSummary, EapIgResult, FisherRaoIgsResult, GateVerdict, GatedDeltaNetGramMetric,
+    GatedQSplitMetric, GemmaKEqVLayerStatus, GmtHybridReport, GqaHeadMetric, LayerSummary,
+    MechanisticAuditReport, PvgRedTeamResult, TensorDiffMetric, attach_mechanistic_audit,
     diff_checkpoints, inspect_artifact,
 };
-pub use dtype::{bf16_to_f64, decode_tensor_f64, f16_to_f64};
+pub use dtype::{bf16_to_f64, decode_tensor_f64, f8_e4m3_to_f64, f8_e5m2_to_f64, f16_to_f64};
 pub use error::SchlierenError;
 pub use linalg::{
     SvdSummary, bilinear_qk_gram_drift, cosine_similarity, exact_lora_svd, frobenius_norm,
     jacobi_symmetric_eigenvalues, orthogonal_gram_drift, thin_qr, top_k_singular_values_dense,
 };
 pub use safetensors_io::{
-    CheckpointIndex, CheckpointKind, CheckpointReader, LoraConfig, MmapShard, blake3_file_hex,
-    blake3_hex, digest_artifact_path,
+    CheckpointIndex, CheckpointKind, CheckpointReader, LoraConfig, MmapShard, TinyLoraPayload,
+    blake3_file_hex, blake3_hex, digest_artifact_path,
 };
