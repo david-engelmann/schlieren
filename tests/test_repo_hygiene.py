@@ -35,7 +35,7 @@ IGNORED_DIRS = frozenset(
     }
 )
 
-TEXT_SUFFIXES = frozenset({".rs", ".py", ".toml", ".yml", ".yaml", ".md", ".ipynb"})
+TEXT_SUFFIXES = frozenset({".rs", ".py", ".toml", ".yml", ".yaml", ".md", ".ipynb", ".rb", ".html"})
 TEXT_NAMES = frozenset({"LICENSE", ".gitignore"})
 
 

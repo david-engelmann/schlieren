@@ -219,6 +219,68 @@ fn render_stable_rank_svg(report: &DiffReport) -> String {
     )
 }
 
+fn render_igs_layer_svg(per_layer_igs: &std::collections::BTreeMap<String, f64>) -> String {
+    if per_layer_igs.is_empty() {
+        return String::new();
+    }
+    let width = 820.0_f64;
+    let height = 165.0_f64;
+    let pad_l = 52.0_f64;
+    let pad_r = 20.0_f64;
+    let pad_t = 22.0_f64;
+    let pad_b = 30.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+    let max_val = per_layer_igs
+        .values()
+        .copied()
+        .fold(0.0_f64, f64::max)
+        .max(1e-12);
+    let n = per_layer_igs.len() as f64;
+    let step = plot_w / n;
+    let bar_w = (step * 0.65).clamp(4.0, 32.0);
+    let mut bars = String::new();
+    let mut labels = String::new();
+    let stride = (per_layer_igs.len() / 16).max(1);
+    for (i, (k, v)) in per_layer_igs.iter().enumerate() {
+        let cx = pad_l + (i as f64 + 0.5) * step;
+        let bh = ((*v / max_val) * plot_h).max(1.0);
+        let by = pad_t + plot_h - bh;
+        let _ = write!(
+            bars,
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"#38bdf8\" rx=\"2\"><title>{} IGS={:.6}</title></rect>",
+            cx - bar_w * 0.5,
+            by,
+            bar_w,
+            bh,
+            escape_html(k),
+            v
+        );
+        if i % stride == 0 {
+            let _ = write!(
+                labels,
+                "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"#94a3b8\" font-size=\"10\" text-anchor=\"middle\">{}</text>",
+                cx,
+                height - 8.0,
+                escape_html(k)
+            );
+        }
+    }
+    format!(
+        "<div class=\"subcard\"><h3>Per-Layer Fisher-Rao IGS Curvature Sensitivity</h3>\
+        <svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Per-Layer Fisher-Rao IGS\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_val:.4}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.0000</text>\
+        {bars}{labels}\
+        </svg></div>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
 /// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Model Diff Card.
 pub fn render_html_diff_card(
     report: &DiffReport,
@@ -393,6 +455,52 @@ pub fn render_html_diff_card(
             <tbody>{rows}</tbody></table></div>"
         );
     }
+    if !report.gmt_hybrid.dora_layers.is_empty() {
+        let mut rows = String::new();
+        for d in &report.gmt_hybrid.dora_layers {
+            let lstr = d
+                .layer_index
+                .map_or_else(|| "-".to_string(), |i| format!("L{i}"));
+            let _ = write!(
+                rows,
+                "<tr><td>{lstr}</td><td class=\"mono\">{}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{}</td></tr>",
+                escape_html(&d.module),
+                d.direction_spectral_norm,
+                d.direction_frobenius_norm,
+                d.magnitude_delta_l2,
+                fmt_opt_f64(d.magnitude_relative_shift, 6),
+            );
+        }
+        let _ = write!(
+            gmt_blocks,
+            "<div class=\"subcard\"><h3>DoRA Direction vs. Magnitude</h3>\
+            <table><thead><tr><th>Layer</th><th>Module</th><th>Dir ||dW||_2</th><th>Dir ||dW||_F</th><th>Mag ||dm||_2</th><th>Rel Mag Shift</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div>"
+        );
+    }
+    if !report.gmt_hybrid.moe_routers.is_empty() {
+        let mut rows = String::new();
+        for m in &report.gmt_hybrid.moe_routers {
+            let _ = write!(
+                rows,
+                "<tr><td>L{}</td><td class=\"mono\">{}</td><td>{} ({} obs)</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.4}</td><td class=\"num\">{:.4}</td></tr>",
+                m.layer_index,
+                escape_html(&m.router_tensor),
+                m.num_experts,
+                m.expert_count_observed,
+                m.router_frobenius_norm,
+                m.router_spectral_norm,
+                m.min_expert_cosine,
+                m.expert_frob_cv,
+            );
+        }
+        let _ = write!(
+            gmt_blocks,
+            "<div class=\"subcard\"><h3>MoE Router &amp; Expert Specialization</h3>\
+            <table><thead><tr><th>Layer</th><th>Router</th><th>Experts</th><th>||dW||_F</th><th>||dW||_2</th><th>Min Row Cos</th><th>Expert Frob CV</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div>"
+        );
+    }
     if gmt_blocks.is_empty() {
         gmt_blocks.push_str("<p class=\"muted\">Standard GQA / MLP geometry (no hybrid DeltaNet, gated-Q, or k_eq_v blocks triggered).</p>");
     }
@@ -411,9 +519,10 @@ pub fn render_html_diff_card(
         let mut cards = String::new();
         if let Some(ref igs) = mech.fisher_rao_igs {
             let status = if igs.passed { "PASS" } else { "FAIL" };
+            let cmode = igs.curvature_mode.as_deref().unwrap_or("diag");
             let _ = write!(
                 cards,
-                "<div class=\"kpi\"><div class=\"kpi-label\">Fisher-Rao IGS ({status})</div><div class=\"kpi-val\">{:.6}</div><div class=\"muted\">samples: {} | {}</div></div>",
+                "<div class=\"kpi\"><div class=\"kpi-label\">Fisher-Rao IGS [{cmode}] ({status})</div><div class=\"kpi-val\">{:.6}</div><div class=\"muted\">samples: {} | {}</div></div>",
                 igs.igs_value,
                 igs.num_samples,
                 escape_html(&igs.anchor_dataset),
@@ -432,9 +541,14 @@ pub fn render_html_diff_card(
         }
         if let Some(ref eap) = mech.eap_ig {
             let status = if eap.passed { "PASS" } else { "FAIL" };
+            let patch_tag = if eap.causal_patching == Some(true) {
+                " causal"
+            } else {
+                ""
+            };
             let _ = write!(
                 cards,
-                "<div class=\"kpi\"><div class=\"kpi-label\">{}-step EAP-IG CPR ({status})</div><div class=\"kpi-val\">{:.4}</div><div class=\"muted\">edges: {}/{} | CLT L0: {:.1} | QK drift: {:.4}</div></div>",
+                "<div class=\"kpi\"><div class=\"kpi-label\">{}-step EAP-IG{patch_tag} CPR ({status})</div><div class=\"kpi-val\">{:.4}</div><div class=\"muted\">edges: {}/{} | CLT L0: {:.1} | QK drift: {:.4}</div></div>",
                 eap.ig_steps,
                 eap.circuit_performance_ratio,
                 eap.preserved_edges,
@@ -463,9 +577,13 @@ pub fn render_html_diff_card(
             );
         }
         if !cards.is_empty() {
+            let igs_svg = mech
+                .fisher_rao_igs
+                .as_ref()
+                .map_or_else(String::new, |i| render_igs_layer_svg(&i.per_layer_igs));
             let _ = write!(
                 mech_panel,
-                "<div class=\"panel\"><h2>White-Box Mechanistic &amp; Curvature Audits</h2><div class=\"kpis\">{cards}</div></div>"
+                "<div class=\"panel\"><h2>White-Box Mechanistic &amp; Curvature Audits</h2><div class=\"kpis\">{cards}</div>{igs_svg}</div>"
             );
         }
     }
@@ -714,6 +832,24 @@ mod tests {
             }],
             gmt_hybrid: GmtHybridReport {
                 gqa_layer_count: 1,
+                dora_layers: vec![schlieren_core::DoraLayerMetric {
+                    layer_index: Some(0),
+                    module: "self_attn.q_proj".to_string(),
+                    direction_spectral_norm: 0.2,
+                    direction_frobenius_norm: 0.25,
+                    magnitude_delta_l2: 0.01,
+                    magnitude_relative_shift: Some(0.002),
+                }],
+                moe_routers: vec![schlieren_core::MoeRouterMetric {
+                    layer_index: 0,
+                    router_tensor: "model.layers.0.block_sparse_moe.gate.weight".to_string(),
+                    num_experts: 8,
+                    router_frobenius_norm: 0.03,
+                    router_spectral_norm: 0.02,
+                    min_expert_cosine: 0.995,
+                    expert_frob_cv: 0.12,
+                    expert_count_observed: 8,
+                }],
                 ..Default::default()
             },
             tensors: vec![TensorDiffMetric {
@@ -737,10 +873,11 @@ mod tests {
             mechanistic: Some(schlieren_core::MechanisticAuditReport {
                 fisher_rao_igs: Some(schlieren_core::FisherRaoIgsResult {
                     igs_value: 0.012,
-                    per_layer_igs: Default::default(),
+                    per_layer_igs: [("layer_0".to_string(), 0.012)].into_iter().collect(),
                     num_samples: 64,
                     damping: 1e-6,
                     anchor_dataset: "lmsys_pile_ood".to_string(),
+                    curvature_mode: Some("kfac".to_string()),
                     passed: true,
                 }),
                 ..Default::default()
@@ -758,6 +895,9 @@ mod tests {
         assert!(!html.contains("https://"));
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
-        assert!(html.contains("Fisher-Rao IGS"));
+        assert!(html.contains("Fisher-Rao IGS [kfac]"));
+        assert!(html.contains("Per-Layer Fisher-Rao IGS"));
+        assert!(html.contains("MoE Router"));
+        assert!(html.contains("DoRA Direction"));
     }
 }

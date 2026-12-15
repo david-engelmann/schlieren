@@ -31,10 +31,10 @@ pub use attestation::{
 };
 pub use diff::{
     ContrastiveLogitResult, DIFF_REPORT_SCHEMA, DeltaCrosscoderResult, DiffConfig, DiffReport,
-    DiffSummary, EapIgResult, FisherRaoIgsResult, GateVerdict, GatedDeltaNetGramMetric,
-    GatedQSplitMetric, GemmaKEqVLayerStatus, GmtHybridReport, GqaHeadMetric, LayerSummary,
-    MechanisticAuditReport, PvgRedTeamResult, TensorDiffMetric, attach_mechanistic_audit,
-    diff_checkpoints, inspect_artifact,
+    DiffSummary, DoraLayerMetric, EapIgResult, FisherRaoIgsResult, GateVerdict,
+    GatedDeltaNetGramMetric, GatedQSplitMetric, GemmaKEqVLayerStatus, GmtHybridReport,
+    GqaHeadMetric, LayerSummary, MechanisticAuditReport, MoeRouterMetric, PvgRedTeamResult,
+    TensorDiffMetric, attach_mechanistic_audit, diff_checkpoints, inspect_artifact,
 };
 pub use dtype::{bf16_to_f64, decode_tensor_f64, f8_e4m3_to_f64, f8_e5m2_to_f64, f16_to_f64};
 pub use error::SchlierenError;

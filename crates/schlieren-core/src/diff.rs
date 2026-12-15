@@ -156,6 +156,44 @@ pub struct GqaHeadMetric {
     pub min_head_cosine: Option<f64>,
 }
 
+/// DoRA (`Weight-Decomposed Low-Rank Adaptation`) directional vs. magnitude delta metric.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DoraLayerMetric {
+    /// Layer index when layer-scoped.
+    pub layer_index: Option<usize>,
+    /// Normalized module prefix.
+    pub module: String,
+    /// Spectral norm of the directional low-rank adapter update `scale * B @ A`.
+    pub direction_spectral_norm: f64,
+    /// Frobenius norm of the directional low-rank adapter update.
+    pub direction_frobenius_norm: f64,
+    /// L2 norm of the learned `lora_magnitude_vector` (or delta vs. base row norms).
+    pub magnitude_delta_l2: f64,
+    /// Relative shift between magnitude vector and base row norms (`None` if no base).
+    pub magnitude_relative_shift: Option<f64>,
+}
+
+/// Mixture-of-Experts router & expert specialization drift metric.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoeRouterMetric {
+    /// Layer index.
+    pub layer_index: usize,
+    /// Router tensor name.
+    pub router_tensor: String,
+    /// Number of routed experts (`rows` of router weight).
+    pub num_experts: usize,
+    /// Frobenius norm of router weight delta `||dW_router||_F`.
+    pub router_frobenius_norm: f64,
+    /// Spectral norm of router weight delta `||dW_router||_2`.
+    pub router_spectral_norm: f64,
+    /// Minimum base-vs-candidate cosine similarity across expert router rows.
+    pub min_expert_cosine: f64,
+    /// Coefficient of variation of expert delta Frobenius norms in this layer (`0.0` if uniform).
+    pub expert_frob_cv: f64,
+    /// Number of expert tensors observed in this layer.
+    pub expert_count_observed: usize,
+}
+
 /// Architecture-aware `GMT-Hybrid` symmetry invariant summary.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct GmtHybridReport {
@@ -164,6 +202,12 @@ pub struct GmtHybridReport {
     /// Per-head GQA spectral and alignment metrics (`S_H` head breakdown).
     #[serde(default)]
     pub gqa_heads: Vec<GqaHeadMetric>,
+    /// `DoRA` directional vs. magnitude decomposition entries.
+    #[serde(default)]
+    pub dora_layers: Vec<DoraLayerMetric>,
+    /// Mixture-of-Experts router & expert specialization drift entries.
+    #[serde(default)]
+    pub moe_routers: Vec<MoeRouterMetric>,
     /// `O(d_k)` Gram-invariant metrics for `GatedDeltaNet` layers.
     pub gated_deltanet_gram: Vec<GatedDeltaNetGramMetric>,
     /// Disentangled `(Q, Gate)` metrics for double-width gated `q_proj`.
@@ -186,6 +230,9 @@ pub struct FisherRaoIgsResult {
     pub damping: f64,
     /// Anchor dataset identifier.
     pub anchor_dataset: String,
+    /// Curvature estimator mode (`kfac` or `diagonal`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curvature_mode: Option<String>,
     /// Whether the IGS check passed configured thresholds.
     pub passed: bool,
 }
@@ -226,6 +273,9 @@ pub struct EapIgResult {
     pub jumprelu_clt_l0: f64,
     /// Maximum bilinear `QK` attention attribution drift.
     pub bilinear_qk_max_drift: f64,
+    /// Whether true causal activation patching was used to measure CPR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub causal_patching: Option<bool>,
     /// Whether circuit preservation passed (`CPR >= cpr_threshold`).
     pub passed: bool,
 }
@@ -608,22 +658,34 @@ fn split_interleaved_gated_q_delta(
     (q_svd, g_svd)
 }
 
-fn strip_lora_weight_suffix(key: &str) -> Option<(String, bool)> {
+fn strip_lora_weight_suffix(key: &str) -> Option<(String, &str)> {
     for pattern in [".lora_A.weight", ".lora_A.default.weight"] {
         if let Some(prefix) = key.strip_suffix(pattern) {
-            return Some((prefix.to_string(), true));
+            return Some((prefix.to_string(), "A"));
         }
     }
     for pattern in [".lora_B.weight", ".lora_B.default.weight"] {
         if let Some(prefix) = key.strip_suffix(pattern) {
-            return Some((prefix.to_string(), false));
+            return Some((prefix.to_string(), "B"));
+        }
+    }
+    for pattern in [
+        ".lora_magnitude_vector.weight",
+        ".lora_magnitude_vector.default.weight",
+        ".lora_magnitude_vector",
+    ] {
+        if let Some(prefix) = key.strip_suffix(pattern) {
+            return Some((prefix.to_string(), "M"));
         }
     }
     if key.contains(".lora_A.") {
-        return Some((key.replace(".lora_A.", "."), true));
+        return Some((key.replace(".lora_A.", "."), "A"));
     }
     if key.contains(".lora_B.") {
-        return Some((key.replace(".lora_B.", "."), false));
+        return Some((key.replace(".lora_B.", "."), "B"));
+    }
+    if key.contains(".lora_magnitude_vector.") {
+        return Some((key.replace(".lora_magnitude_vector.", "."), "M"));
     }
     None
 }
@@ -644,14 +706,21 @@ fn analyze_lora_diff(
     lora: &CheckpointIndex,
     cfg: &DiffConfig,
 ) -> Result<DiffReport, SchlierenError> {
-    let mut pairs: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    #[derive(Default)]
+    struct LoraKeys {
+        a: Option<String>,
+        b: Option<String>,
+        mag: Option<String>,
+    }
+    let mut pairs: BTreeMap<String, LoraKeys> = BTreeMap::new();
     for key in lora.tensor_to_shard.keys() {
-        if let Some((prefix, is_a)) = strip_lora_weight_suffix(key) {
-            let entry = pairs.entry(prefix).or_insert((None, None));
-            if is_a {
-                entry.0 = Some(key.clone());
-            } else {
-                entry.1 = Some(key.clone());
+        if let Some((prefix, kind)) = strip_lora_weight_suffix(key) {
+            let entry = pairs.entry(prefix).or_default();
+            match kind {
+                "A" => entry.a = Some(key.clone()),
+                "B" => entry.b = Some(key.clone()),
+                "M" => entry.mag = Some(key.clone()),
+                _ => {}
             }
         }
     }
@@ -682,8 +751,8 @@ fn analyze_lora_diff(
         ..Default::default()
     };
 
-    for (prefix, (a_opt, b_opt)) in pairs {
-        let (Some(a_key), Some(b_key)) = (a_opt, b_opt) else {
+    for (prefix, keys) in pairs {
+        let (Some(a_key), Some(b_key)) = (keys.a, keys.b) else {
             return Err(SchlierenError::InvalidInput(format!(
                 "unpaired LoRA module '{prefix}'"
             )));
@@ -706,14 +775,49 @@ fn analyze_lora_diff(
         let layer_group = layer_group_for_index(&arch, layer_index, &module);
 
         let mut rel_frob = None;
+        let mut base_row_norms: Option<Vec<f64>> = None;
         if let (Some(base_idx), Some(br)) = (base_opt, base_reader.as_mut())
             && let Some(base_key) = resolve_base_key_for_lora(base_idx, &prefix)
         {
-            let (_, base_vals) = br.read_tensor_f64(&base_key)?;
+            let (base_shape, base_vals) = br.read_tensor_f64(&base_key)?;
             let base_frob = frobenius_norm(&base_vals);
             if base_frob > 1e-18 {
                 rel_frob = Some(svd.frobenius_norm / base_frob);
             }
+            if keys.mag.is_some() && base_shape.len() == 2 && base_shape[0] == m {
+                let mut rnorms = Vec::with_capacity(m);
+                let cols = base_shape[1];
+                for row in 0..m {
+                    rnorms.push(frobenius_norm(&base_vals[row * cols..(row + 1) * cols]));
+                }
+                base_row_norms = Some(rnorms);
+            }
+        }
+
+        if let Some(mag_key) = keys.mag {
+            let (_mshape, mag_vals) = lora_reader.read_tensor_f64(&mag_key)?;
+            let (mag_delta_l2, mag_rel) = if let Some(ref bnorms) = base_row_norms
+                && bnorms.len() == mag_vals.len()
+            {
+                let diff: Vec<f64> = mag_vals
+                    .iter()
+                    .zip(bnorms.iter())
+                    .map(|(&mv, &bv)| mv - bv)
+                    .collect();
+                let dl2 = frobenius_norm(&diff);
+                let bl2 = frobenius_norm(bnorms);
+                (dl2, if bl2 > 1e-18 { Some(dl2 / bl2) } else { None })
+            } else {
+                (frobenius_norm(&mag_vals), None)
+            };
+            gmt.dora_layers.push(DoraLayerMetric {
+                layer_index,
+                module: module.clone(),
+                direction_spectral_norm: svd.spectral_norm,
+                direction_frobenius_norm: svd.frobenius_norm,
+                magnitude_delta_l2: mag_delta_l2,
+                magnitude_relative_shift: mag_rel,
+            });
         }
 
         if let Some(l_idx) = layer_index
@@ -849,6 +953,15 @@ fn compute_gqa_head_metric(
 
 type MatrixPair = (usize, Vec<f64>, Vec<f64>, usize, usize);
 
+struct MoeRouterRaw {
+    layer_index: usize,
+    tensor_name: String,
+    num_experts: usize,
+    frob: f64,
+    spec: f64,
+    min_expert_cos: f64,
+}
+
 struct ProcessedDiffTensor {
     metric: TensorDiffMetric,
     deltanet_q: Option<MatrixPair>,
@@ -856,6 +969,17 @@ struct ProcessedDiffTensor {
     k_eq_v_update: Option<(usize, bool, Option<f64>, Option<f64>)>,
     double_q: Option<GatedQSplitMetric>,
     gqa_head: Option<GqaHeadMetric>,
+    moe_router: Option<MoeRouterRaw>,
+    moe_expert_frob: Option<(usize, f64)>,
+}
+
+fn is_moe_router_module(module: &str, rows: usize) -> bool {
+    rows > 0
+        && rows <= 512
+        && (module == "block_sparse_moe.gate.weight"
+            || module == "mlp.gate.weight"
+            || module.ends_with(".router.weight")
+            || module == "router.weight")
 }
 
 fn process_shared_tensor_chunk(
@@ -902,8 +1026,31 @@ fn process_shared_tensor_chunk(
         let mut k_eq_v_update = None;
         let mut double_q = None;
         let mut gqa_head = None;
+        let mut moe_router = None;
+        let mut moe_expert_frob = None;
 
         if let Some(l_idx) = layer_index {
+            if b_shape.len() == 2 && is_moe_router_module(&module, rows) {
+                let mut min_ec = 1.0_f64;
+                for e in 0..rows {
+                    let c = cosine_similarity(
+                        &b_vals[e * cols..(e + 1) * cols],
+                        &c_vals[e * cols..(e + 1) * cols],
+                    );
+                    min_ec = min_ec.min(c);
+                }
+                moe_router = Some(MoeRouterRaw {
+                    layer_index: l_idx,
+                    tensor_name: name.clone(),
+                    num_experts: rows,
+                    frob: svd.frobenius_norm,
+                    spec: svd.spectral_norm,
+                    min_expert_cos: min_ec,
+                });
+            } else if module.contains("experts.") {
+                moe_expert_frob = Some((l_idx, svd.frobenius_norm));
+            }
+
             let group_spec = arch
                 .layer_groups
                 .iter()
@@ -989,6 +1136,8 @@ fn process_shared_tensor_chunk(
             k_eq_v_update,
             double_q,
             gqa_head,
+            moe_router,
+            moe_expert_frob,
         });
     }
     Ok(out)
@@ -1133,6 +1282,8 @@ pub fn diff_checkpoints(
     };
 
     let mut metrics = Vec::with_capacity(processed.len());
+    let mut moe_routers_raw = Vec::new();
+    let mut moe_expert_frobs: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
     for item in processed {
         metrics.push(item.metric);
         if let Some((l_idx, wb, wc, r, c)) = item.deltanet_q {
@@ -1166,7 +1317,39 @@ pub fn diff_checkpoints(
         if let Some(gh) = item.gqa_head {
             gqa_heads.push(gh);
         }
+        if let Some(mr) = item.moe_router {
+            moe_routers_raw.push(mr);
+        }
+        if let Some((l_idx, ef)) = item.moe_expert_frob {
+            moe_expert_frobs.entry(l_idx).or_default().push(ef);
+        }
     }
+
+    let mut moe_routers = Vec::with_capacity(moe_routers_raw.len());
+    for mr in moe_routers_raw {
+        let efrobs = moe_expert_frobs.get(&mr.layer_index);
+        let (expert_frob_cv, expert_count_observed) = match efrobs {
+            Some(vals) if !vals.is_empty() => {
+                let n = vals.len() as f64;
+                let mean = vals.iter().sum::<f64>() / n;
+                let var = vals.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / n;
+                let cv = if mean > 1e-18 { var.sqrt() / mean } else { 0.0 };
+                (cv, vals.len())
+            }
+            _ => (0.0, 0),
+        };
+        moe_routers.push(MoeRouterMetric {
+            layer_index: mr.layer_index,
+            router_tensor: mr.tensor_name,
+            num_experts: mr.num_experts,
+            router_frobenius_norm: mr.frob,
+            router_spectral_norm: mr.spec,
+            min_expert_cosine: mr.min_expert_cos,
+            expert_frob_cv,
+            expert_count_observed,
+        });
+    }
+    moe_routers.sort_by_key(|m| m.layer_index);
 
     let mut deltanet_gram = Vec::with_capacity(deltanet_layers.len());
     for (l_idx, acc) in deltanet_layers {
@@ -1225,6 +1408,8 @@ pub fn diff_checkpoints(
         gmt_hybrid: GmtHybridReport {
             gqa_layer_count,
             gqa_heads,
+            dora_layers: Vec::new(),
+            moe_routers,
             gated_deltanet_gram: deltanet_gram,
             double_width_gated_q: double_q_splits,
             gemma_k_eq_v_layers: k_eq_v_status.into_values().collect(),
@@ -1647,6 +1832,7 @@ mod tests {
                     total_edges: 12,
                     jumprelu_clt_l0: 14.5,
                     bilinear_qk_max_drift: 0.012,
+                    causal_patching: Some(true),
                     passed: false,
                 }),
                 ..Default::default()
@@ -1654,5 +1840,87 @@ mod tests {
         );
         assert!(!rep.gate.passed);
         assert!(rep.gate.violations.iter().any(|v| v.contains("eap_ig")));
+    }
+
+    #[test]
+    fn dora_and_moe_router_specialization_metrics() {
+        let dir = tempdir().unwrap();
+        let dora_dir = dir.path().join("dora");
+        let base_moe = dir.path().join("base_moe");
+        let cand_moe = dir.path().join("cand_moe");
+        fs::create_dir_all(&dora_dir).unwrap();
+        fs::create_dir_all(&base_moe).unwrap();
+        fs::create_dir_all(&cand_moe).unwrap();
+
+        write_f32_safetensors(
+            &dora_dir.join("adapter_model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.lora_A.weight",
+                    vec![2, 4],
+                    vec![0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0],
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.lora_B.weight",
+                    vec![4, 2],
+                    vec![0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.lora_magnitude_vector",
+                    vec![4],
+                    vec![1.0, 1.0, 1.0, 1.0],
+                ),
+            ],
+        );
+        let dora_rep = inspect_artifact(&dora_dir, &DiffConfig::default()).unwrap();
+        assert_eq!(dora_rep.gmt_hybrid.dora_layers.len(), 1);
+        assert!((dora_rep.gmt_hybrid.dora_layers[0].magnitude_delta_l2 - 2.0).abs() < 1e-6);
+
+        write_f32_safetensors(
+            &base_moe.join("model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.block_sparse_moe.gate.weight",
+                    vec![4, 4],
+                    vec![1.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.block_sparse_moe.experts.0.w1.weight",
+                    vec![4, 4],
+                    vec![0.0_f32; 16],
+                ),
+                (
+                    "model.layers.0.block_sparse_moe.experts.1.w1.weight",
+                    vec![4, 4],
+                    vec![0.0_f32; 16],
+                ),
+            ],
+        );
+        let mut r_cand = vec![1.0_f32; 16];
+        r_cand[0] = -1.0;
+        write_f32_safetensors(
+            &cand_moe.join("model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.block_sparse_moe.gate.weight",
+                    vec![4, 4],
+                    r_cand,
+                ),
+                (
+                    "model.layers.0.block_sparse_moe.experts.0.w1.weight",
+                    vec![4, 4],
+                    vec![0.2_f32; 16],
+                ),
+                (
+                    "model.layers.0.block_sparse_moe.experts.1.w1.weight",
+                    vec![4, 4],
+                    vec![0.0_f32; 16],
+                ),
+            ],
+        );
+        let moe_rep = diff_checkpoints(&base_moe, &cand_moe, &DiffConfig::default()).unwrap();
+        assert_eq!(moe_rep.gmt_hybrid.moe_routers.len(), 1);
+        assert_eq!(moe_rep.gmt_hybrid.moe_routers[0].num_experts, 4);
+        assert!(moe_rep.gmt_hybrid.moe_routers[0].expert_frob_cv > 0.5);
     }
 }

@@ -13,6 +13,7 @@ class FisherRaoIgsSpec:
     anchor_dataset: str = "lmsys_pile_ood_slice"
     num_samples: int = 256
     damping: float = 1e-6
+    curvature_mode: str = "kfac"
     max_igs: float | None = None
 
 
@@ -29,11 +30,13 @@ class DeltaCrosscoderSpec:
 
 @dataclass(frozen=True)
 class EapIgSpec:
-    """5-step bootstrapped EAP-IG circuit preservation + JumpReLU CLT / bilinear QK."""
+    """5-step bootstrapped EAP-IG causal circuit preservation + STE JumpReLU CLT + QK drift."""
 
     ig_steps: int = 5
     min_circuit_performance_ratio: float = 0.98
+    circuit_fraction: float = 0.5
     use_jumprelu_clt: bool = True
+    clt_train_steps: int = 25
     bilinear_qk_attribution: bool = True
 
 

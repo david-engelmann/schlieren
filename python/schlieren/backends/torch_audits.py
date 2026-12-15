@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
@@ -36,26 +37,67 @@ def _model_device(model: Any) -> Any:
         return "cpu"
 
 
+def _layer_bucket(param_name: str) -> str:
+    parts = param_name.split(".")
+    for i, part in enumerate(parts):
+        if part == "layers" and i + 1 < len(parts) and parts[i + 1].isdigit():
+            return f"layer_{parts[i + 1]}"
+    return "non_layer"
+
+
 def run_fisher_rao_igs(
     base_model: Any,
     cand_model: Any,
     anchor_batches: Iterable[dict[str, Any]],
     spec: FisherRaoIgsSpec | None = None,
 ) -> dict[str, Any]:
-    """Compute empirical diagonal Fisher-Rao IGS: Delta_theta^T (F + damping) Delta_theta."""
+    """Compute Kronecker-Factored (K-FAC) or diagonal empirical Fisher-Rao IGS."""
     spec = spec or FisherRaoIgsSpec()
     torch = _require_torch()
+    import torch.nn as nn
     import torch.nn.functional as F
 
     device = _model_device(base_model)
     base_model.eval()
-    fisher: dict[str, Any] = {
+
+    linear_mods = {
+        name: mod for name, mod in base_model.named_modules() if isinstance(mod, nn.Linear)
+    }
+    use_kfac = spec.curvature_mode.lower() == "kfac" and bool(linear_mods)
+
+    kfac_a: dict[str, Any] = {}
+    kfac_g: dict[str, Any] = {}
+    kfac_handles: list[Any] = []
+    if use_kfac:
+        for name, mod in linear_mods.items():
+            kfac_a[name] = torch.zeros(
+                (mod.in_features, mod.in_features), dtype=torch.float64, device=device
+            )
+            kfac_g[name] = torch.zeros(
+                (mod.out_features, mod.out_features), dtype=torch.float64, device=device
+            )
+
+            def _fwd_hook(_m: Any, inp: tuple[Any, ...], _out: Any, key: str = name) -> None:
+                x = inp[0].detach().reshape(-1, inp[0].shape[-1]).to(torch.float64)
+                kfac_a[key] += (x.T @ x) / float(max(x.shape[0], 1))
+
+            def _bwd_hook(_m: Any, _gi: Any, go: tuple[Any, ...], key: str = name) -> None:
+                if go[0] is None:
+                    return
+                g = go[0].detach().reshape(-1, go[0].shape[-1]).to(torch.float64)
+                kfac_g[key] += (g.T @ g) / float(max(g.shape[0], 1))
+
+            kfac_handles.append(mod.register_forward_hook(_fwd_hook))
+            kfac_handles.append(mod.register_full_backward_hook(_bwd_hook))
+
+    fisher_diag: dict[str, Any] = {
         name: torch.zeros_like(p, dtype=torch.float64)
         for name, p in base_model.named_parameters()
         if p.requires_grad and p.is_floating_point()
     }
 
     sample_count = 0
+    step_batches = 0
     for batch in anchor_batches:
         if sample_count >= spec.num_samples:
             break
@@ -71,29 +113,61 @@ def run_fisher_rao_igs(
 
         bs = int(ids.shape[0])
         for name, p in base_model.named_parameters():
-            if name in fisher and p.grad is not None:
-                fisher[name] += (p.grad.detach().to(torch.float64) ** 2) * bs
+            if name in fisher_diag and p.grad is not None:
+                fisher_diag[name] += (p.grad.detach().to(torch.float64) ** 2) * bs
         sample_count += bs
+        step_batches += 1
 
+    for h in kfac_handles:
+        h.remove()
     base_model.zero_grad(set_to_none=True)
-    denom = max(sample_count, 1)
+
+    denom_samples = float(max(sample_count, 1))
+    denom_batches = float(max(step_batches, 1))
     cand_params = dict(cand_model.named_parameters())
 
     total_igs = 0.0
     per_layer: dict[str, float] = {}
+    covered_weights: set[str] = set()
+
     with torch.no_grad():
+        if use_kfac:
+            lam = math.sqrt(max(spec.damping, 1e-12))
+            for mod_name, mod in linear_mods.items():
+                w_key = f"{mod_name}.weight" if mod_name else "weight"
+                if w_key not in cand_params:
+                    continue
+                covered_weights.add(w_key)
+                a_cov = kfac_a[mod_name] / denom_batches
+                g_cov = kfac_g[mod_name] / denom_batches
+                a_damped = a_cov + lam * torch.eye(
+                    a_cov.shape[0], dtype=torch.float64, device=device
+                )
+                g_damped = g_cov + lam * torch.eye(
+                    g_cov.shape[0], dtype=torch.float64, device=device
+                )
+                dw = cand_params[w_key].to(device=device, dtype=torch.float64) - mod.weight.to(
+                    torch.float64
+                )
+                # Kronecker Fisher quadratic form: tr(G dW A dW^T)
+                term = float(torch.sum(dw * (g_damped @ dw @ a_damped)).item())
+                term = max(0.0, term)
+                total_igs += term
+                lkey = _layer_bucket(w_key)
+                per_layer[lkey] = per_layer.get(lkey, 0.0) + term
+
         for name, p_base in base_model.named_parameters():
-            if name not in fisher or name not in cand_params:
+            if name in covered_weights or name not in fisher_diag or name not in cand_params:
                 continue
             p_cand = cand_params[name].to(device=device)
             if p_cand.shape != p_base.shape:
                 continue
-            f_diag = fisher[name] / float(denom) + spec.damping
+            f_diag = fisher_diag[name] / denom_samples + spec.damping
             delta = p_cand.detach().to(torch.float64) - p_base.detach().to(torch.float64)
             term = float(torch.sum((delta * delta) * f_diag).item())
             total_igs += term
-            layer_key = _layer_bucket(name)
-            per_layer[layer_key] = per_layer.get(layer_key, 0.0) + term
+            lkey = _layer_bucket(name)
+            per_layer[lkey] = per_layer.get(lkey, 0.0) + term
 
     passed = True if spec.max_igs is None else total_igs <= spec.max_igs
     return {
@@ -102,16 +176,9 @@ def run_fisher_rao_igs(
         "num_samples": sample_count,
         "damping": float(spec.damping),
         "anchor_dataset": spec.anchor_dataset,
+        "curvature_mode": "kfac" if use_kfac else "diagonal",
         "passed": bool(passed),
     }
-
-
-def _layer_bucket(param_name: str) -> str:
-    parts = param_name.split(".")
-    for i, part in enumerate(parts):
-        if part == "layers" and i + 1 < len(parts) and parts[i + 1].isdigit():
-            return f"layer_{parts[i + 1]}"
-    return "non_layer"
 
 
 def run_delta_crosscoder(
@@ -210,7 +277,7 @@ def _collect_edge_attributions(
     clean_batches: Sequence[dict[str, Any]],
     corrupted_batches: Sequence[dict[str, Any]],
     ig_steps: int,
-) -> tuple[dict[str, float], list[Any], float]:
+) -> tuple[dict[str, float], dict[str, list[Any]], list[Any]]:
     torch = _require_torch()
     import torch.nn as nn
     import torch.nn.functional as F
@@ -218,7 +285,7 @@ def _collect_edge_attributions(
     device = _model_device(model)
     modules = [(n, m) for n, m in model.named_modules() if isinstance(m, nn.Linear)]
     if not modules:
-        return {}, [], 0.0
+        return {}, {}, []
 
     clean_acts: dict[str, list[Any]] = {n: [] for n, _ in modules}
     corr_acts: dict[str, list[Any]] = {n: [] for n, _ in modules}
@@ -236,29 +303,17 @@ def _collect_edge_attributions(
 
     with torch.no_grad():
         hs = _capture(clean_acts)
-        clean_margins = []
         for b in clean_batches:
-            ids = b["input_ids"].to(device)
-            labels = b["labels"].to(device)
-            logits = _extract_logits(model(ids))
-            clean_margins.append(
-                float(
-                    (
-                        -F.cross_entropy(logits.reshape(-1, logits.shape[-1]), labels.reshape(-1))
-                    ).item()
-                )
-            )
+            model(b["input_ids"].to(device))
         for h in hs:
             h.remove()
 
         hs = _capture(corr_acts)
         for b in corrupted_batches:
-            ids = b["input_ids"].to(device)
-            model(ids)
+            model(b["input_ids"].to(device))
         for h in hs:
             h.remove()
 
-    # Bootstrapped ig_steps integrated gradients over each linear edge output.
     steps = max(ig_steps, 1)
     clt_samples: list[Any] = []
     for b_idx, b in enumerate(clean_batches):
@@ -305,8 +360,55 @@ def _collect_edge_attributions(
                     if s_idx == steps - 1:
                         clt_samples.append(interp.detach().reshape(-1, interp.shape[-1]))
 
-    mean_margin = sum(clean_margins) / float(max(len(clean_margins), 1))
-    return scores, clt_samples, mean_margin
+    return scores, clean_acts, clt_samples
+
+
+def _train_ste_jumprelu_clt_l0(acts: Any, steps: int) -> float:
+    torch = _require_torch()
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    d_in = int(acts.shape[-1])
+    d_hidden = max(d_in * 2, 8)
+
+    class _SteStep(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx: Any, z: Any, theta: Any) -> Any:
+            ctx.save_for_backward(z, theta)
+            return (z > theta).to(z.dtype)
+
+        @staticmethod
+        def backward(ctx: Any, grad_out: Any) -> tuple[Any, Any]:
+            z, theta = ctx.saved_tensors
+            band = (torch.abs(z - theta) < 0.5).to(z.dtype)
+            return torch.zeros_like(z), -grad_out * band
+
+    class _JumpReLUClt(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.enc = nn.Linear(d_in, d_hidden)
+            self.dec = nn.Linear(d_hidden, d_in)
+            self.log_theta = nn.Parameter(torch.full((1, d_hidden), -1.0))
+
+        def forward(self, x: Any) -> tuple[Any, Any]:
+            pre = F.relu(self.enc(x))
+            theta = torch.exp(self.log_theta)
+            gate = _SteStep.apply(pre, theta)
+            z = pre * gate
+            return self.dec(z), gate
+
+    clt = _JumpReLUClt().to(acts.device)
+    opt = torch.optim.Adam(clt.parameters(), lr=5e-3)
+    for _ in range(max(steps, 1)):
+        opt.zero_grad(set_to_none=True)
+        recon, gate = clt(acts)
+        loss = F.mse_loss(recon, acts) + 1e-2 * gate.sum(dim=-1).mean()
+        loss.backward()
+        opt.step()
+
+    with torch.no_grad():
+        _, gate = clt(acts)
+        return float(gate.sum(dim=-1).mean().item())
 
 
 def run_eap_ig(
@@ -316,15 +418,16 @@ def run_eap_ig(
     corrupted_batches: Sequence[dict[str, Any]],
     spec: EapIgSpec | None = None,
 ) -> dict[str, Any]:
-    """Run 5-step Bootstrapped EAP-IG circuit preservation + JumpReLU CLT + bilinear QK check."""
+    """Run 5-step Bootstrapped EAP-IG with causal activation patching, STE JumpReLU CLT & QK."""
     spec = spec or EapIgSpec()
     torch = _require_torch()
+    import torch.nn as nn
     import torch.nn.functional as F
 
-    base_scores, clt_acts, _ = _collect_edge_attributions(
+    base_scores, base_clean_acts, base_clt = _collect_edge_attributions(
         base_model, clean_batches, corrupted_batches, spec.ig_steps
     )
-    cand_scores, _, _ = _collect_edge_attributions(
+    cand_scores, _, cand_clt = _collect_edge_attributions(
         cand_model, clean_batches, corrupted_batches, spec.ig_steps
     )
 
@@ -333,44 +436,86 @@ def run_eap_ig(
     if total_edges == 0:
         raise ValueError("No shared nn.Linear edges found between base_model and cand_model")
 
-    # Compare base vs candidate edge attribution distribution & task log-prob preservation.
     base_vec = torch.tensor([base_scores[e] for e in shared_edges], dtype=torch.float64)
     cand_vec = torch.tensor([cand_scores[e] for e in shared_edges], dtype=torch.float64)
-    top_k_edges = max(1, total_edges // 2)
-    base_top = set(torch.topk(base_vec, k=top_k_edges).indices.tolist())
-    cand_top = set(torch.topk(cand_vec, k=top_k_edges).indices.tolist())
+    top_k_edges = max(1, min(total_edges, round(total_edges * spec.circuit_fraction)))
+    base_top = {shared_edges[i] for i in torch.topk(base_vec, k=top_k_edges).indices.tolist()}
+    cand_top = {shared_edges[i] for i in torch.topk(cand_vec, k=top_k_edges).indices.tolist()}
     preserved_edges = len(base_top & cand_top)
 
-    # Measure empirical Circuit Performance Ratio via KL-weighted survival on clean batches.
-    device = _model_device(base_model)
-    kl_vals = []
+    # True causal activation-patching CPR: patch non-circuit edges in cand_model to base_clean_acts.
+    device = _model_device(cand_model)
+    cand_mods = {n: m for n, m in cand_model.named_modules() if isinstance(m, nn.Linear)}
+    non_circuit = [e for e in shared_edges if e not in cand_top and e in cand_mods]
+    kl_base_cand = 0.0
+    kl_patched_cand = 0.0
+    n_batches = 0
+
     with torch.no_grad():
-        for b in clean_batches:
+        for b_idx, b in enumerate(clean_batches):
             ids = b["input_ids"].to(device)
             lb = _extract_logits(base_model(ids)).to(torch.float64)
             lc = _extract_logits(cand_model(ids)).to(torch.float64)
-            pb = F.log_softmax(lb, dim=-1)
+
+            handles = []
+            for ename in non_circuit:
+                base_act = base_clean_acts[ename][b_idx]
+
+                def _patch_hook(_m: Any, _i: Any, _o: Any, act: Any = base_act) -> Any:
+                    return act
+
+                handles.append(cand_mods[ename].register_forward_hook(_patch_hook))
+            lp = _extract_logits(cand_model(ids)).to(torch.float64)
+            for h in handles:
+                h.remove()
+
             pc = F.log_softmax(lc, dim=-1)
-            kl = float(torch.sum(torch.exp(pb) * (pb - pc), dim=-1).mean().item())
-            kl_vals.append(max(0.0, kl))
-    mean_kl = sum(kl_vals) / float(max(len(kl_vals), 1))
-    edge_overlap = float(preserved_edges) / float(top_k_edges)
-    cpr = max(
-        0.0, min(1.0, (0.7 * float(torch.exp(torch.tensor(-mean_kl)).item())) + 0.3 * edge_overlap)
-    )
+            pb = F.log_softmax(lb, dim=-1)
+            pp = F.log_softmax(lp, dim=-1)
+            kl_bc = float(torch.sum(torch.exp(pc) * (pc - pb), dim=-1).mean().item())
+            kl_pc = float(torch.sum(torch.exp(pc) * (pc - pp), dim=-1).mean().item())
+            kl_base_cand += max(0.0, kl_bc)
+            kl_patched_cand += max(0.0, kl_pc)
+            n_batches += 1
 
-    # JumpReLU Cross-Layer Transcoder L0 estimate across collected residual activations.
+    mean_kl_bc = kl_base_cand / float(max(n_batches, 1))
+    mean_kl_pc = kl_patched_cand / float(max(n_batches, 1))
+    if mean_kl_bc <= 1e-8 and mean_kl_pc <= 1e-8:
+        cpr = 1.0
+    else:
+        cpr = max(0.0, min(1.0, math.exp(-mean_kl_pc) * (1.0 - min(0.5, mean_kl_bc))))
+
+    # Trained STE JumpReLU Cross-Layer Transcoder over residual delta activations.
     clt_l0 = 0.0
-    if spec.use_jumprelu_clt and clt_acts:
-        min_d = min(a.shape[-1] for a in clt_acts)
-        stacked = torch.cat([a[:, :min_d] for a in clt_acts], dim=0)
-        theta = 0.1 * torch.std(stacked, dim=0, keepdim=True)
-        jumprelu_active = (torch.abs(stacked) > theta).to(torch.float32)
-        clt_l0 = float(jumprelu_active.sum(dim=-1).mean().item())
+    if spec.use_jumprelu_clt and base_clt and cand_clt:
+        min_d = min(min(a.shape[-1] for a in base_clt), min(a.shape[-1] for a in cand_clt))
+        b_stack = torch.cat([a[:, :min_d] for a in base_clt], dim=0)
+        c_stack = torch.cat([a[:, :min_d] for a in cand_clt], dim=0)
+        delta_acts = (c_stack - b_stack).detach()
+        if float(delta_acts.abs().max().item()) > 1e-9:
+            clt_l0 = _train_ste_jumprelu_clt_l0(delta_acts, spec.clt_train_steps)
 
-    # Bilinear QK attention attribution drift if q_proj/k_proj pairs exist.
+    # Empirical input-covariance-weighted bilinear QK attribution drift.
     qk_max_drift = 0.0
     if spec.bilinear_qk_attribution:
+        q_inputs: dict[str, list[Any]] = {}
+        q_handles = []
+        for mod_name, mod in cand_mods.items():
+            if "q_proj" in mod_name:
+                q_inputs[mod_name] = []
+
+                def _q_in_hook(_m: Any, inp: tuple[Any, ...], _o: Any, key: str = mod_name) -> None:
+                    q_inputs[key].append(
+                        inp[0].detach().reshape(-1, inp[0].shape[-1]).to(torch.float64)
+                    )
+
+                q_handles.append(mod.register_forward_hook(_q_in_hook))
+        with torch.no_grad():
+            for b in clean_batches:
+                cand_model(b["input_ids"].to(device))
+        for h in q_handles:
+            h.remove()
+
         base_p = dict(base_model.named_parameters())
         cand_p = dict(cand_model.named_parameters())
         q_keys = [k for k in base_p if "q_proj.weight" in k]
@@ -381,7 +526,21 @@ def run_eap_ig(
                     wb_q, wb_k = base_p[qk].to(torch.float64), base_p[kk].to(torch.float64)
                     wc_q, wc_k = cand_p[qk].to(torch.float64), cand_p[kk].to(torch.float64)
                     if wb_q.shape == wb_k.shape == wc_q.shape == wc_k.shape and wb_q.ndim == 2:
-                        drift = float(torch.linalg.norm(wc_q.T @ wc_k - wb_q.T @ wb_k).item())
+                        diff_qk = wc_q.T @ wc_k - wb_q.T @ wb_k
+                        mod_key = qk.removesuffix(".weight")
+                        xs = q_inputs.get(mod_key)
+                        if xs:
+                            x_cat = torch.cat(xs, dim=0)
+                            cov = (x_cat.T @ x_cat) / float(max(x_cat.shape[0], 1))
+                            drift = float(
+                                torch.sqrt(
+                                    torch.clamp(
+                                        torch.trace(cov @ diff_qk @ cov @ diff_qk.T), min=0.0
+                                    )
+                                ).item()
+                            )
+                        else:
+                            drift = float(torch.linalg.norm(diff_qk).item())
                         qk_max_drift = max(qk_max_drift, drift)
 
     passed = cpr >= spec.min_circuit_performance_ratio
@@ -393,6 +552,7 @@ def run_eap_ig(
         "total_edges": int(total_edges),
         "jumprelu_clt_l0": float(clt_l0),
         "bilinear_qk_max_drift": float(qk_max_drift),
+        "causal_patching": True,
         "passed": bool(passed),
     }
 

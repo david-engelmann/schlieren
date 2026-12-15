@@ -84,13 +84,13 @@ jobs:
         run: |
           maturin build --release --out dist -i python3.12
           pip install --force-reinstall dist/*.whl
-      - name: Run native and hygiene tests
-        run: pytest -v -p no:cacheprovider tests/test_native_e2e.py tests/test_repo_hygiene.py
+      - name: Run native, hub, probe, and hygiene tests
+        run: pytest -v -p no:cacheprovider tests/test_native_e2e.py tests/test_hub_and_probes.py tests/test_repo_hygiene.py
       - name: Run zero-download demo script
-        run: python examples/demo_diff.py
+        run: python examples/demo_diff.py --out /tmp/ci_demo_card.html
 
   torch-audits:
-    name: PyTorch Mechanistic Audits (CPU Torch, Zero Skips)
+    name: PyTorch SOTA Mechanistic Audits (CPU Torch, Zero Skips)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -105,7 +105,7 @@ jobs:
           pip install "maturin>=1.8,<2.0" pytest
           maturin build --release --out dist -i python3.12
           pip install --force-reinstall dist/*.whl
-      - name: Run all 5 PyTorch mechanistic audit tests without skips
+      - name: Run all 5 SOTA PyTorch audit tests without skips
         run: |
           pytest -v -p no:cacheprovider --junitxml=torch-junit.xml tests/test_torch_audits.py
           python3 -c "import xml.etree.ElementTree as ET; root = ET.parse('torch-junit.xml').getroot(); suites = [root] if root.tag == 'testsuite' else list(root.findall('testsuite')); tests = sum(int(s.attrib['tests']) for s in suites); skipped = sum(int(s.attrib['skipped']) for s in suites); print(f'torch tests={tests} skipped={skipped}'); assert tests > 0 and skipped == 0"

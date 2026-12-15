@@ -21,12 +21,14 @@ jobs:
             os: ubuntu-latest
           - name: macos-arm64
             os: macos-latest
+          - name: windows-x86_64
+            os: windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-gnu,aarch64-apple-darwin
+          targets: aarch64-unknown-linux-gnu,aarch64-apple-darwin,x86_64-pc-windows-msvc
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
@@ -50,6 +52,15 @@ jobs:
           /tmp/wheel-smoke/bin/pip install dist/*.whl
           cd /tmp
           /tmp/wheel-smoke/bin/python -c "import schlieren; print(schlieren.__version__, schlieren.blake3_hex(b'schlieren'))"
+      - name: Build Windows x86_64 wheel
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          pip install "maturin>=1.8,<2.0"
+          maturin build --release --locked --out dist -i python3.12
+          python -m venv $env:TEMP\wheel-smoke
+          & "$env:TEMP\wheel-smoke\Scripts\pip.exe" install (Get-ChildItem dist\*.whl)[0].FullName
+          & "$env:TEMP\wheel-smoke\Scripts\python.exe" -c "import schlieren; print(schlieren.__version__, schlieren.blake3_hex(b'schlieren'))"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: pypi-${{ matrix.name }}
@@ -122,9 +133,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists"
+          else
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
+          fi
 
   release-binaries:
     name: Build & Upload CLI Binaries (${{ matrix.target }})

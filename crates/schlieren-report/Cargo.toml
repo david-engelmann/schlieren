@@ -11,7 +11,7 @@ categories = ["science", "visualization"]
 description = "Single-file zero-CDN interactive HTML5 Model Diff Card and JSON renderer for schlieren"
 
 [dependencies]
-schlieren-core = { version = "0.2.0", path = "../schlieren-core" }
+schlieren-core = { version = "0.3.0", path = "../schlieren-core" }
 serde_json = "1.0"
 
 [dev-dependencies]

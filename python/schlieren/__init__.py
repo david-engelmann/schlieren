@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from schlieren import _native
+from schlieren.hub import inspect_hf_header
+from schlieren.probes import load_anchor_probes
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",
@@ -17,7 +19,9 @@ __all__ = [
     "diff_checkpoints",
     "generate_keypair",
     "inspect_artifact",
+    "inspect_hf_header",
     "list_arch_presets",
+    "load_anchor_probes",
     "merge_mechanistic_audit",
     "render_html_card",
     "sign_attestation",

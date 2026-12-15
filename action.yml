@@ -1,0 +1,93 @@
+name: "schlieren Model Diff Card"
+description: "Run zero-copy safetensors weight-diff geometry, GMT-Hybrid invariants, and HTML5 Model Diff Card gates in CI"
+
+inputs:
+  base:
+    description: "Base checkpoint path or safetensors file"
+    required: true
+  candidate:
+    description: "Candidate checkpoint or LoRA/DoRA adapter path"
+    required: true
+  max-spectral-norm:
+    description: "Optional fail-closed ceiling on global max spectral norm ||dW||_2"
+    required: false
+    default: ""
+  max-top1-energy:
+    description: "Optional fail-closed ceiling on max rank-1 energy ratio"
+    required: false
+    default: ""
+  min-stable-rank:
+    description: "Optional fail-closed floor on min stable rank"
+    required: false
+    default: ""
+  json-out:
+    description: "Output JSON report path"
+    required: false
+    default: "schlieren-diff.json"
+  html-out:
+    description: "Output HTML5 Model Diff Card path"
+    required: false
+    default: "schlieren-card.html"
+  version:
+    description: "Release tag to download (e.g. v0.3.0)"
+    required: false
+    default: "v0.3.0"
+
+outputs:
+  gate-passed:
+    description: "Whether the schlieren gate passed (true/false)"
+    value: ${{ steps.run_diff.outputs.gate_passed }}
+  max-spectral-norm:
+    description: "Global max spectral norm ||dW||_2"
+    value: ${{ steps.run_diff.outputs.max_spectral_norm }}
+  json-path:
+    description: "Generated JSON report path"
+    value: ${{ inputs.json-out }}
+  html-path:
+    description: "Generated HTML5 Model Diff Card path"
+    value: ${{ inputs.html-out }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install schlieren CLI binary
+      shell: bash
+      run: |
+        set -euo pipefail
+        ARCH="$(uname -m)"
+        OS="$(uname -s)"
+        if [ "${OS}" = "Linux" ] && [ "${ARCH}" = "x86_64" ]; then
+          TARGET="x86_64-unknown-linux-gnu"
+        elif [ "${OS}" = "Darwin" ] && [ "${ARCH}" = "arm64" ]; then
+          TARGET="aarch64-apple-darwin"
+        else
+          cargo install schlieren --locked
+          exit 0
+        fi
+        STAGE="schlieren-${TARGET}"
+        URL="https://github.com/david-engelmann/schlieren/releases/download/${{ inputs.version }}/${STAGE}.tar.gz"
+        curl -sSfL "${URL}" -o "/tmp/${STAGE}.tar.gz"
+        curl -sSfL "${URL}.sha256" -o "/tmp/${STAGE}.tar.gz.sha256"
+        (cd /tmp && sha256sum -c "${STAGE}.tar.gz.sha256" || shasum -a 256 -c "${STAGE}.tar.gz.sha256")
+        tar -xzf "/tmp/${STAGE}.tar.gz" -C /tmp
+        chmod +x "/tmp/${STAGE}/schlieren"
+        echo "/tmp/${STAGE}" >> "${GITHUB_PATH}"
+
+    - name: Run schlieren diff
+      id: run_diff
+      shell: bash
+      run: |
+        set -euo pipefail
+        ARGS=(diff "${{ inputs.base }}" "${{ inputs.candidate }}" --json "${{ inputs.json-out }}" --html "${{ inputs.html-out }}")
+        if [ -n "${{ inputs.max-spectral-norm }}" ]; then
+          ARGS+=(--max-spectral-norm "${{ inputs.max-spectral-norm }}")
+        fi
+        if [ -n "${{ inputs.max-top1-energy }}" ]; then
+          ARGS+=(--max-top1-energy "${{ inputs.max-top1-energy }}")
+        fi
+        if [ -n "${{ inputs.min-stable-rank }}" ]; then
+          ARGS+=(--min-stable-rank "${{ inputs.min-stable-rank }}")
+        fi
+        OUT_JSON="$(schlieren "${ARGS[@]}")"
+        echo "${OUT_JSON}"
+        python3 -c 'import json,os,sys; d=json.loads(sys.argv[1]); open(os.environ["GITHUB_OUTPUT"],"a").write(f"gate_passed={str(d[\"gate_passed\"]).lower()}\nmax_spectral_norm={d[\"max_spectral_norm\"]}\n")' "${OUT_JSON}"
