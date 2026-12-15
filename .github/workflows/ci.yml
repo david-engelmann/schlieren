@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: Rust Workspace (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path crates/schlieren-py/Cargo.toml -- --check
+      - name: Run Clippy
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --manifest-path crates/schlieren-py/Cargo.toml -- -D warnings
+      - name: Build Rustdoc without warnings
+        run: cargo doc --workspace --no-deps
+      - name: Run Rust test suite
+        run: cargo test --workspace --locked
+      - name: Verify crate packaging metadata
+        run: |
+          cargo package -p schlieren-core --no-verify --allow-dirty
+          VERSION="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "schlieren-core"))')"
+          if curl -sf -A "schlieren-ci" "https://crates.io/api/v1/crates/schlieren-core/${VERSION}" > /dev/null; then
+            cargo package -p schlieren-report --no-verify --allow-dirty
+            cargo package -p schlieren --no-verify --allow-dirty
+          fi
+
+  supply-chain:
+    name: Supply Chain Audit (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: crates/schlieren-py/Cargo.toml
+          command: check advisories bans licenses sources
+
+  python:
+    name: Python Wheel & Suite (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build and test dependencies
+        run: pip install "maturin>=1.8,<2.0" pytest ruff
+      - name: Lint and format check Python
+        run: |
+          ruff check python tests
+          ruff format --check python tests
+      - name: Build wheel and install into isolated venv
+        run: |
+          maturin build --release --out dist -i python3.12
+          pip install --force-reinstall dist/*.whl
+      - name: Run pytest suite
+        run: pytest -v -p no:cacheprovider tests

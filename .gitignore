@@ -1,0 +1,13 @@
+/target
+crates/schlieren-py/target
+dist/
+build/
+*.egg-info/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.sk
+*.pyc
+.DS_Store

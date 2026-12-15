@@ -1,0 +1,25 @@
+[package]
+name = "schlieren-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["safetensors", "svd", "mechanistic", "ai-safety", "ed25519"]
+categories = ["science", "cryptography"]
+description = "Zero-copy safetensors weight-diff geometry, GMT-Hybrid symmetry invariants, and Ed25519 MechEval attestations"
+
+[dependencies]
+blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
+ed25519-dalek = "3.0"
+getrandom = "0.4"
+hex = "0.4"
+memmap2 = "0.9"
+safetensors = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3.27"

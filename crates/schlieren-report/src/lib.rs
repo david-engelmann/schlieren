@@ -1,0 +1,663 @@
+//! Single-file, zero-CDN, ASCII-only interactive HTML5 Model Diff Card renderer
+//! and canonical JSON serializer for `schlieren-core` reports.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use schlieren_core::{DiffReport, MechEvalAttestation, SchlierenError};
+
+/// Serialize a `DiffReport` to pretty canonical JSON with trailing newline.
+pub fn render_json_report(report: &DiffReport) -> Result<String, SchlierenError> {
+    let mut s = serde_json::to_string_pretty(report)?;
+    s.push('\n');
+    Ok(s)
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            c if c.is_ascii() => out.push(c),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+fn escape_json_for_html_script(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for ch in json.chars() {
+        match ch {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            c if c.is_ascii() => out.push(c),
+            c => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+        }
+    }
+    out
+}
+
+fn fmt_opt_f64(val: Option<f64>, digits: usize) -> String {
+    match val {
+        Some(v) => format!("{v:.digits$}"),
+        None => "-".to_string(),
+    }
+}
+
+fn render_layer_bar_svg(report: &DiffReport) -> String {
+    if report.layers.is_empty() {
+        return "<svg viewBox=\"0 0 800 120\" class=\"chart-svg\" role=\"img\" aria-label=\"Layer metrics\">\
+            <rect x=\"0\" y=\"0\" width=\"800\" height=\"120\" fill=\"#0f172a\" rx=\"8\"/>\
+            <text x=\"400\" y=\"65\" fill=\"#94a3b8\" text-anchor=\"middle\" font-size=\"13\">No layer-indexed tensors detected</text>\
+            </svg>"
+            .to_string();
+    }
+
+    let width = 820.0_f64;
+    let height = 210.0_f64;
+    let pad_l = 52.0_f64;
+    let pad_r = 20.0_f64;
+    let pad_t = 22.0_f64;
+    let pad_b = 34.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+
+    let max_spec = report
+        .layers
+        .iter()
+        .map(|l| l.max_spectral_norm)
+        .fold(0.0_f64, f64::max)
+        .max(1e-12);
+    let max_frob = report
+        .layers
+        .iter()
+        .map(|l| l.frobenius_norm)
+        .fold(0.0_f64, f64::max)
+        .max(1e-12);
+
+    let n = report.layers.len() as f64;
+    let step = plot_w / n;
+    let bar_w = (step * 0.68).clamp(3.0, 28.0);
+
+    let mut bars = String::new();
+    let mut frob_pts = String::new();
+    let mut x_labels = String::new();
+    let label_stride = (report.layers.len() / 16).max(1);
+
+    for (i, layer) in report.layers.iter().enumerate() {
+        let cx = pad_l + (i as f64 + 0.5) * step;
+        let bh = ((layer.max_spectral_norm / max_spec) * plot_h).max(1.0);
+        let by = pad_t + plot_h - bh;
+        let fill = match layer.layer_group.as_str() {
+            "gated_deltanet" => "#38bdf8",
+            "full_attention_gated_q" | "full_attention_every_4th" => "#f59e0b",
+            "global_k_eq_v_attention" => "#a78bfa",
+            "sliding_attention" => "#34d399",
+            _ => "#22d3ee",
+        };
+        let _ = write!(
+            bars,
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\" rx=\"2\"><title>L{} ({}) spec={:.5} frob={:.5}</title></rect>",
+            cx - bar_w * 0.5,
+            by,
+            bar_w,
+            bh,
+            fill,
+            layer.layer_index,
+            escape_html(&layer.layer_group),
+            layer.max_spectral_norm,
+            layer.frobenius_norm
+        );
+
+        let fy = pad_t + plot_h - (layer.frobenius_norm / max_frob) * plot_h;
+        if i > 0 {
+            frob_pts.push(' ');
+        }
+        let _ = write!(frob_pts, "{cx:.2},{fy:.2}");
+
+        if i % label_stride == 0 {
+            let _ = write!(
+                x_labels,
+                "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"#94a3b8\" font-size=\"10\" text-anchor=\"middle\">L{}</text>",
+                cx,
+                height - 10.0,
+                layer.layer_index
+            );
+        }
+    }
+
+    format!(
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Layerwise Spectral and Frobenius Norms\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{pad_t:.1}\" x2=\"{pad_l:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_spec:.3}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.000</text>\
+        {bars}\
+        <polyline fill=\"none\" stroke=\"#fb7185\" stroke-width=\"2\" points=\"{frob_pts}\"/>\
+        {x_labels}\
+        <text x=\"{x_end:.1}\" y=\"15\" fill=\"#cbd5e1\" font-size=\"11\" text-anchor=\"end\">Bars: max ||dW||_2 | Line: ||dW||_F (max {max_frob:.3})</text>\
+        </svg>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
+fn render_stable_rank_svg(report: &DiffReport) -> String {
+    if report.layers.is_empty() {
+        return "<svg viewBox=\"0 0 800 120\" class=\"chart-svg\" role=\"img\" aria-label=\"Stable rank\">\
+            <rect x=\"0\" y=\"0\" width=\"800\" height=\"120\" fill=\"#0f172a\" rx=\"8\"/>\
+            <text x=\"400\" y=\"65\" fill=\"#94a3b8\" text-anchor=\"middle\" font-size=\"13\">No layerwise stable rank metrics</text>\
+            </svg>"
+            .to_string();
+    }
+
+    let width = 820.0_f64;
+    let height = 190.0_f64;
+    let pad_l = 52.0_f64;
+    let pad_r = 20.0_f64;
+    let pad_t = 22.0_f64;
+    let pad_b = 32.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+
+    let max_sr = report
+        .layers
+        .iter()
+        .map(|l| l.min_stable_rank)
+        .fold(1.0_f64, f64::max)
+        .max(1.0);
+    let n = report.layers.len() as f64;
+    let step = plot_w / n;
+
+    let mut sr_pts = String::new();
+    let mut t1_pts = String::new();
+    let mut dots = String::new();
+    for (i, layer) in report.layers.iter().enumerate() {
+        let cx = pad_l + (i as f64 + 0.5) * step;
+        let sy = pad_t + plot_h - (layer.min_stable_rank / max_sr) * plot_h;
+        let ty = pad_t + plot_h - layer.mean_top1_energy_ratio.clamp(0.0, 1.0) * plot_h;
+        if i > 0 {
+            sr_pts.push(' ');
+            t1_pts.push(' ');
+        }
+        let _ = write!(sr_pts, "{cx:.2},{sy:.2}");
+        let _ = write!(t1_pts, "{cx:.2},{ty:.2}");
+        let _ = write!(
+            dots,
+            "<circle cx=\"{cx:.2}\" cy=\"{sy:.2}\" r=\"3\" fill=\"#34d399\"><title>L{} min_stable_rank={:.2} mean_top1={:.3}</title></circle>",
+            layer.layer_index, layer.min_stable_rank, layer.mean_top1_energy_ratio
+        );
+    }
+
+    format!(
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Stable Rank and Rank-1 Energy\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{pad_t:.1}\" x2=\"{pad_l:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_sr:.1}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.0</text>\
+        <polyline fill=\"none\" stroke=\"#34d399\" stroke-width=\"2\" points=\"{sr_pts}\"/>\
+        <polyline fill=\"none\" stroke=\"#f59e0b\" stroke-width=\"1.7\" stroke-dasharray=\"4 3\" points=\"{t1_pts}\"/>\
+        {dots}\
+        <text x=\"{x_end:.1}\" y=\"15\" fill=\"#cbd5e1\" font-size=\"11\" text-anchor=\"end\">Green: min stable rank | Dashed amber: mean top-1 energy (0..1)</text>\
+        </svg>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
+/// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Model Diff Card.
+pub fn render_html_diff_card(
+    report: &DiffReport,
+    attestation: Option<&MechEvalAttestation>,
+) -> String {
+    let gate_badge = if report.gate.passed {
+        "<span class=\"badge badge-pass\">GATE PASS</span>"
+    } else {
+        "<span class=\"badge badge-fail\">GATE FAIL</span>"
+    };
+
+    let att_badge = match attestation {
+        Some(att) => {
+            let pk_short = &att.pubkey_hex[..att.pubkey_hex.len().min(12)];
+            let dg_short = &att.report_blake3_hex[..att.report_blake3_hex.len().min(12)];
+            format!(
+                "<span class=\"badge badge-att\" title=\"Ed25519 MechEval Attestation\">ATTESTED: {} (pk:{} blake3:{})</span>",
+                escape_html(&att.witness_id),
+                escape_html(pk_short),
+                escape_html(dg_short)
+            )
+        }
+        None => "<span class=\"badge badge-muted\">UNATTESTED</span>".to_string(),
+    };
+
+    let mut group_options = String::from("<option value=\"\">All layer groups</option>");
+    let unique_groups: BTreeSet<&str> = report
+        .tensors
+        .iter()
+        .map(|t| t.layer_group.as_str())
+        .collect();
+    for g in unique_groups {
+        let eg = escape_html(g);
+        let _ = write!(group_options, "<option value=\"{eg}\">{eg}</option>");
+    }
+
+    let mut tensor_rows = String::new();
+    for t in &report.tensors {
+        let layer_str = t
+            .layer_index
+            .map_or_else(|| "-".to_string(), |idx| idx.to_string());
+        let shape_str = t
+            .shape
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("x");
+        let svals_str = if t.top_singular_values.is_empty() {
+            "-".to_string()
+        } else {
+            t.top_singular_values
+                .iter()
+                .map(|s| format!("{s:.4}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = write!(
+            tensor_rows,
+            "<tr data-group=\"{grp}\" data-name=\"{name_lc}\" data-spec=\"{spec:.12}\" data-frob=\"{frob:.12}\" data-sr=\"{sr:.12}\" data-top1=\"{t1:.12}\">\
+            <td class=\"mono\">{name}</td>\
+            <td>{layer}</td>\
+            <td><span class=\"pill\">{grp}</span></td>\
+            <td class=\"mono\">{shape}</td>\
+            <td class=\"num\">{frob:.6}</td>\
+            <td class=\"num\">{rel_frob}</td>\
+            <td class=\"num\">{spec:.6}</td>\
+            <td class=\"num\">{t1:.4}</td>\
+            <td class=\"num\">{t3:.4}</td>\
+            <td class=\"num\">{sr:.3}</td>\
+            <td class=\"mono\">{svals}</td>\
+            <td class=\"num\">{cos}</td>\
+            </tr>",
+            grp = escape_html(&t.layer_group),
+            name_lc = escape_html(&t.name.to_ascii_lowercase()),
+            name = escape_html(&t.name),
+            layer = layer_str,
+            shape = escape_html(&shape_str),
+            frob = t.frobenius_norm,
+            rel_frob = fmt_opt_f64(t.relative_frobenius_norm, 6),
+            spec = t.spectral_norm,
+            t1 = t.top1_energy_ratio,
+            t3 = t.top3_energy_ratio,
+            sr = t.stable_rank,
+            svals = escape_html(&svals_str),
+            cos = fmt_opt_f64(t.cosine_similarity, 6),
+        );
+    }
+
+    let mut gmt_blocks = String::new();
+    if !report.gmt_hybrid.gated_deltanet_gram.is_empty() {
+        let mut rows = String::new();
+        for g in &report.gmt_hybrid.gated_deltanet_gram {
+            let _ = write!(
+                rows,
+                "<tr><td>L{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+                g.layer_index,
+                fmt_opt_f64(g.q_gram_drift, 6),
+                fmt_opt_f64(g.k_gram_drift, 6),
+                fmt_opt_f64(g.qk_cross_gram_drift, 6),
+            );
+        }
+        let _ = write!(
+            gmt_blocks,
+            "<div class=\"subcard\"><h3>GatedDeltaNet O(d_k) Gram Invariants</h3>\
+            <table><thead><tr><th>Layer</th><th>Q Gram Drift</th><th>K Gram Drift</th><th>QK Cross-Gram Drift</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div>"
+        );
+    }
+    if !report.gmt_hybrid.double_width_gated_q.is_empty() {
+        let mut rows = String::new();
+        for q in &report.gmt_hybrid.double_width_gated_q {
+            let _ = write!(
+                rows,
+                "<tr><td>L{}</td><td class=\"mono\">{}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.6}</td><td class=\"num\">{:.4}</td></tr>",
+                q.layer_index,
+                escape_html(&q.tensor_name),
+                q.q_spectral_norm,
+                q.gate_spectral_norm,
+                q.gate_to_q_ratio,
+            );
+        }
+        let _ = write!(
+            gmt_blocks,
+            "<div class=\"subcard\"><h3>Double-Width Gated q_proj (Q vs Gate Split)</h3>\
+            <table><thead><tr><th>Layer</th><th>Tensor</th><th>||dW_Q||_2</th><th>||dW_Gate||_2</th><th>Gate/Q Ratio</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div>"
+        );
+    }
+    if !report.gmt_hybrid.gemma_k_eq_v_layers.is_empty() {
+        let mut rows = String::new();
+        for kv in &report.gmt_hybrid.gemma_k_eq_v_layers {
+            let _ = write!(
+                rows,
+                "<tr><td>L{}</td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+                kv.layer_index,
+                if kv.v_proj_absent {
+                    "expected (absent)"
+                } else {
+                    "present"
+                },
+                fmt_opt_f64(kv.k_proj_frobenius_norm, 6),
+                fmt_opt_f64(kv.k_proj_spectral_norm, 6),
+            );
+        }
+        let _ = write!(
+            gmt_blocks,
+            "<div class=\"subcard\"><h3>Gemma 4 attention_k_eq_v Layers</h3>\
+            <table><thead><tr><th>Layer</th><th>v_proj Status</th><th>||dW_k||_F</th><th>||dW_k||_2</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div>"
+        );
+    }
+    if gmt_blocks.is_empty() {
+        gmt_blocks.push_str("<p class=\"muted\">Standard GQA / MLP geometry (no hybrid DeltaNet, gated-Q, or k_eq_v blocks triggered).</p>");
+    }
+
+    let mut violations_html = String::new();
+    if !report.gate.violations.is_empty() {
+        violations_html.push_str("<div class=\"alert-fail\"><strong>Gate Violations:</strong><ul>");
+        for v in &report.gate.violations {
+            let _ = write!(violations_html, "<li>{}</li>", escape_html(v));
+        }
+        violations_html.push_str("</ul></div>");
+    }
+
+    let raw_json = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
+    let safe_json = escape_json_for_html_script(&raw_json);
+    let layer_svg = render_layer_bar_svg(report);
+    let sr_svg = render_stable_rank_svg(report);
+
+    let base_label = report
+        .base_path
+        .as_deref()
+        .unwrap_or("(standalone artifact)");
+
+    format!(
+        "<!DOCTYPE html>\n\
+<html lang=\"en\">\n\
+<head>\n\
+<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>schlieren Model Diff Card - {cand}</title>\n\
+<style>\n\
+:root {{ color-scheme: dark; --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #22d3ee; --pass: #10b981; --fail: #f43f5e; }}\n\
+* {{ box-sizing: border-box; }}\n\
+body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }}\n\
+.wrap {{ max-width: 1280px; margin: 0 auto; padding: 24px; }}\n\
+.hero {{ background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }}\n\
+.hero-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}\n\
+.brand {{ font-size: 22px; font-weight: 700; letter-spacing: 0.02em; color: #f8fafc; }}\n\
+.brand span {{ color: var(--accent); }}\n\
+.meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 18px; margin-top: 12px; font-size: 13px; color: #cbd5e1; }}\n\
+.badges {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}\n\
+.badge {{ display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
+.badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
+.badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
+.badge-att {{ background: rgba(34,211,238,0.16); color: #67e8f9; border: 1px solid rgba(103,232,249,0.38); }}\n\
+.badge-muted {{ background: rgba(148,163,184,0.14); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
+.kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}\n\
+.kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; color: #f8fafc; }}\n\
+.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }}\n\
+.panel h2 {{ margin: 0 0 12px 0; font-size: 15px; color: #f8fafc; }}\n\
+.subcard {{ margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }}\n\
+.subcard h3 {{ margin: 0 0 8px 0; font-size: 13px; color: #cbd5e1; }}\n\
+.chart-svg {{ width: 100%; height: auto; display: block; }}\n\
+.controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }}\n\
+input, select, button {{ background: #020617; color: var(--text); border: 1px solid #334155; border-radius: 6px; padding: 7px 10px; font-size: 13px; }}\n\
+button {{ cursor: pointer; background: #082f49; border-color: #0284c7; }}\n\
+button:hover {{ background: #0369a1; }}\n\
+.table-wrap {{ overflow-x: auto; }}\n\
+table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}\n\
+th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}\n\
+th {{ color: #94a3b8; font-weight: 600; cursor: pointer; user-select: none; }}\n\
+th:hover {{ color: #e2e8f0; }}\n\
+.num {{ text-align: right; font-variant-numeric: tabular-nums; }}\n\
+.mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}\n\
+.pill {{ background: #1e293b; color: #cbd5e1; padding: 2px 7px; border-radius: 999px; font-size: 11px; }}\n\
+.muted {{ color: var(--muted); font-size: 13px; }}\n\
+.alert-fail {{ background: rgba(244,63,94,0.14); border: 1px solid rgba(251,113,133,0.45); color: #fecdd3; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }}\n\
+</style>\n\
+</head>\n\
+<body>\n\
+<div class=\"wrap\">\n\
+  <div class=\"hero\">\n\
+    <div class=\"hero-top\">\n\
+      <div class=\"brand\"><span>schlieren</span> Model Diff Card</div>\n\
+      <div class=\"badges\">{gate_badge}{att_badge}</div>\n\
+    </div>\n\
+    <div class=\"meta-grid\">\n\
+      <div><strong>Mode:</strong> {mode}</div>\n\
+      <div><strong>Architecture:</strong> {family} ({layers} layers, d={hidden})</div>\n\
+      <div><strong>Base:</strong> <span class=\"mono\">{base}</span></div>\n\
+      <div><strong>Candidate:</strong> <span class=\"mono\">{cand}</span></div>\n\
+    </div>\n\
+  </div>\n\
+  {violations_html}\n\
+  <div class=\"kpis\">\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Max Spectral Norm ||dW||_2</div><div class=\"kpi-val\">{max_spec:.6}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Global Frobenius ||dW||_F</div><div class=\"kpi-val\">{glob_frob:.6}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Min Stable Rank</div><div class=\"kpi-val\">{min_sr:.3}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Max Top-1 Energy Ratio</div><div class=\"kpi-val\">{max_t1:.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Mean Top-3 Energy Ratio</div><div class=\"kpi-val\">{mean_t3:.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Tensors Audited</div><div class=\"kpi-val\">{t_count}</div></div>\n\
+  </div>\n\
+  <div class=\"charts\">\n\
+    <div class=\"panel\"><h2>Layerwise Spectral &amp; Frobenius Norms</h2>{layer_svg}</div>\n\
+    <div class=\"panel\"><h2>Layerwise Stable Rank &amp; Rank-1 Concentration</h2>{sr_svg}</div>\n\
+  </div>\n\
+  <div class=\"panel\">\n\
+    <h2>GMT-Hybrid Symmetry Invariants (GQA count: {gqa_cnt})</h2>\n\
+    {gmt_blocks}\n\
+  </div>\n\
+  <div class=\"panel\">\n\
+    <h2>Per-Tensor SVD &amp; Diff Geometry</h2>\n\
+    <div class=\"controls\">\n\
+      <input id=\"search\" type=\"search\" placeholder=\"Filter tensor name...\">\n\
+      <select id=\"groupFilter\">{group_options}</select>\n\
+      <select id=\"sortBy\">\n\
+        <option value=\"spec\">Sort: Spectral Norm (desc)</option>\n\
+        <option value=\"frob\">Sort: Frobenius Norm (desc)</option>\n\
+        <option value=\"sr\">Sort: Stable Rank (asc)</option>\n\
+        <option value=\"top1\">Sort: Top-1 Energy (desc)</option>\n\
+      </select>\n\
+      <button id=\"dlJson\" type=\"button\">Download JSON</button>\n\
+    </div>\n\
+    <div class=\"table-wrap\">\n\
+      <table id=\"tensorTable\">\n\
+        <thead><tr>\n\
+          <th>Tensor</th><th>Layer</th><th>Group</th><th>Shape</th>\n\
+          <th>||dW||_F</th><th>Rel ||dW||_F</th><th>||dW||_2</th>\n\
+          <th>Top-1</th><th>Top-3</th><th>Stable Rank</th><th>Singular Values</th><th>Cosine</th>\n\
+        </tr></thead>\n\
+        <tbody>{tensor_rows}</tbody>\n\
+      </table>\n\
+    </div>\n\
+  </div>\n\
+</div>\n\
+<script id=\"schlieren-data\" type=\"application/json\">{safe_json}</script>\n\
+<script>\n\
+(function(){{\n\
+  var search = document.getElementById('search');\n\
+  var grp = document.getElementById('groupFilter');\n\
+  var sortBy = document.getElementById('sortBy');\n\
+  var tbody = document.querySelector('#tensorTable tbody');\n\
+  var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));\n\
+  function apply() {{\n\
+    var q = (search.value || '').toLowerCase().trim();\n\
+    var g = grp.value;\n\
+    var mode = sortBy.value;\n\
+    rows.sort(function(a, b) {{\n\
+      if (mode === 'frob') return parseFloat(b.dataset.frob) - parseFloat(a.dataset.frob);\n\
+      if (mode === 'sr') return parseFloat(a.dataset.sr) - parseFloat(b.dataset.sr);\n\
+      if (mode === 'top1') return parseFloat(b.dataset.top1) - parseFloat(a.dataset.top1);\n\
+      return parseFloat(b.dataset.spec) - parseFloat(a.dataset.spec);\n\
+    }});\n\
+    rows.forEach(function(r) {{\n\
+      var okQ = !q || r.dataset.name.indexOf(q) !== -1;\n\
+      var okG = !g || r.dataset.group === g;\n\
+      r.style.display = (okQ && okG) ? '' : 'none';\n\
+      tbody.appendChild(r);\n\
+    }});\n\
+  }}\n\
+  search.addEventListener('input', apply);\n\
+  grp.addEventListener('change', apply);\n\
+  sortBy.addEventListener('change', apply);\n\
+  document.getElementById('dlJson').addEventListener('click', function() {{\n\
+    var txt = document.getElementById('schlieren-data').textContent;\n\
+    var blob = new Blob([txt], {{ type: 'application/json' }});\n\
+    var a = document.createElement('a');\n\
+    a.href = URL.createObjectURL(blob);\n\
+    a.download = 'schlieren-diff.json';\n\
+    a.click();\n\
+  }});\n\
+}})();\n\
+</script>\n\
+</body>\n\
+</html>\n",
+        cand = escape_html(&report.candidate_path),
+        base = escape_html(base_label),
+        mode = escape_html(&report.mode),
+        family = escape_html(&report.architecture.model_family),
+        layers = report.architecture.num_layers,
+        hidden = report.architecture.hidden_dim,
+        max_spec = report.summary.max_spectral_norm,
+        glob_frob = report.summary.global_frobenius_norm,
+        min_sr = report.summary.min_stable_rank,
+        max_t1 = report.summary.max_top1_energy_ratio,
+        mean_t3 = report.summary.mean_top3_energy_ratio,
+        t_count = report.summary.tensor_count,
+        gqa_cnt = report.gmt_hybrid.gqa_layer_count,
+    )
+}
+
+/// Write a standalone HTML5 Model Diff Card to `out_path`.
+pub fn write_html_diff_card(
+    report: &DiffReport,
+    attestation: Option<&MechEvalAttestation>,
+    out_path: &Path,
+) -> Result<PathBuf, SchlierenError> {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let html = render_html_diff_card(report, attestation);
+    fs::write(out_path, html.as_bytes())?;
+    Ok(out_path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use schlieren_core::{
+        ArchitectureProfile, DIFF_REPORT_SCHEMA, DiffConfig, DiffSummary, GateVerdict,
+        GmtHybridReport, LayerSummary, TensorDiffMetric,
+    };
+
+    fn sample_report() -> DiffReport {
+        DiffReport {
+            schema: DIFF_REPORT_SCHEMA.to_string(),
+            mode: "inspect".to_string(),
+            base_path: None,
+            candidate_path: "/tmp/<script>alert(1)</script>/adapter".to_string(),
+            config: DiffConfig::default(),
+            architecture: ArchitectureProfile {
+                model_id: "Qwen/Qwen3-0.6B".to_string(),
+                model_family: "qwen3".to_string(),
+                license: Some("Apache-2.0".to_string()),
+                num_layers: 1,
+                hidden_dim: 16,
+                ffn_dim: 32,
+                vocab_size: 100,
+                tied_embeddings: true,
+                norm_type: "per_head_qk_rmsnorm".to_string(),
+                activation: "SwiGLU".to_string(),
+                logit_softcap: None,
+                layer_groups: Vec::new(),
+                detection_source: "tensors_only".to_string(),
+            },
+            summary: DiffSummary {
+                tensor_count: 1,
+                total_params: 64,
+                global_frobenius_norm: 0.25,
+                max_spectral_norm: 0.2,
+                max_top1_energy_ratio: 0.64,
+                mean_top3_energy_ratio: 1.0,
+                min_stable_rank: 1.56,
+                base_only_count: 0,
+                candidate_only_count: 0,
+            },
+            gate: GateVerdict {
+                passed: true,
+                violations: Vec::new(),
+            },
+            layers: vec![LayerSummary {
+                layer_index: 0,
+                layer_group: "gqa".to_string(),
+                tensor_count: 1,
+                frobenius_norm: 0.25,
+                max_spectral_norm: 0.2,
+                mean_top1_energy_ratio: 0.64,
+                min_stable_rank: 1.56,
+            }],
+            gmt_hybrid: GmtHybridReport {
+                gqa_layer_count: 1,
+                ..Default::default()
+            },
+            tensors: vec![TensorDiffMetric {
+                name: "model.layers.0.self_attn.q_proj".to_string(),
+                layer_index: Some(0),
+                module: "self_attn.q_proj".to_string(),
+                layer_group: "gqa".to_string(),
+                shape: vec![8, 8],
+                num_params: 64,
+                frobenius_norm: 0.25,
+                relative_frobenius_norm: None,
+                spectral_norm: 0.2,
+                top_singular_values: vec![0.2, 0.15, 0.0],
+                top1_energy_ratio: 0.64,
+                top3_energy_ratio: 1.0,
+                stable_rank: 1.56,
+                cosine_similarity: None,
+            }],
+            base_only_tensors: Vec::new(),
+            candidate_only_tensors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn html_diff_card_is_zero_cdn_ascii_and_xss_safe() {
+        let rep = sample_report();
+        let html = render_html_diff_card(&rep, None);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.is_ascii());
+        assert!(!html.contains("http://"));
+        assert!(!html.contains("https://"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    }
+}

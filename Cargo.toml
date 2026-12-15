@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/schlieren-core",
+    "crates/schlieren-report",
+    "crates/schlieren-cli",
+]
+exclude = ["crates/schlieren-py"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/david-engelmann/schlieren"
+authors = ["David Engelmann"]

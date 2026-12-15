@@ -1,0 +1,373 @@
+//! Native Rust CLI for `schlieren` white-box weight-diff auditing and Ed25519 attestation.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use schlieren_core::{
+    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, SchlierenError, all_arch_presets,
+    detect_architecture, diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key,
+    get_arch_preset, inspect_artifact, load_signing_key, save_signing_key_hex,
+    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_mecheval_attestation,
+};
+use schlieren_report::{render_json_report, write_html_diff_card};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "schlieren",
+    version,
+    about = "Standalone white-box safetensors weight-diff, GMT-Hybrid geometry, and MechEval attestation workbench"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Diff a (base, candidate_or_lora) checkpoint pair on CPU via zero-copy mmap.
+    Diff {
+        /// Base checkpoint directory or .safetensors file.
+        base: PathBuf,
+        /// Candidate checkpoint directory, .safetensors file, or LoRA adapter directory.
+        candidate: PathBuf,
+        /// Optional path to write the canonical JSON report.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Optional path to write the single-file interactive HTML5 Model Diff Card.
+        #[arg(long)]
+        html: Option<PathBuf>,
+        /// Number of top singular values to compute per matrix (default: 3).
+        #[arg(long, default_value_t = 3)]
+        top_k: usize,
+        /// Optional fail-closed ceiling on global max spectral norm ||dW||_2.
+        #[arg(long)]
+        max_spectral_norm: Option<f64>,
+        /// Optional fail-closed ceiling on max rank-1 energy ratio.
+        #[arg(long)]
+        max_top1_energy: Option<f64>,
+        /// Optional fail-closed floor on min stable rank.
+        #[arg(long)]
+        min_stable_rank: Option<f64>,
+    },
+    /// Inspect a standalone LoRA adapter or checkpoint without requiring a base model.
+    Inspect {
+        /// LoRA adapter directory, checkpoint directory, or .safetensors file.
+        path: PathBuf,
+        /// Optional path to write the canonical JSON report.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Optional path to write the single-file interactive HTML5 Model Diff Card.
+        #[arg(long)]
+        html: Option<PathBuf>,
+        /// Number of top singular values to compute per matrix (default: 3).
+        #[arg(long, default_value_t = 3)]
+        top_k: usize,
+        /// Optional fail-closed ceiling on global max spectral norm.
+        #[arg(long)]
+        max_spectral_norm: Option<f64>,
+        /// Optional fail-closed ceiling on max rank-1 energy ratio.
+        #[arg(long)]
+        max_top1_energy: Option<f64>,
+        /// Optional fail-closed floor on min stable rank.
+        #[arg(long)]
+        min_stable_rank: Option<f64>,
+    },
+    /// Render an interactive HTML5 Model Diff Card from an existing JSON report.
+    Report {
+        /// Path to a `schlieren-diff-v1` JSON report.
+        report_json: PathBuf,
+        /// Output HTML5 Model Diff Card path.
+        #[arg(long)]
+        html: PathBuf,
+        /// Optional `schlieren-mecheval-v1` attestation JSON to display in the header badge.
+        #[arg(long)]
+        attestation: Option<PathBuf>,
+    },
+    /// Generate a fresh Ed25519 MechEval signing keyfile (mode 0600 on Unix).
+    Keygen {
+        /// Destination signing key path (e.g. mecheval.sk).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Sign an Ed25519 MechEval attestation bound to a JSON diff report (and optional Durer witness).
+    Attest {
+        /// Path to a `schlieren-diff-v1` JSON report.
+        #[arg(long)]
+        report: PathBuf,
+        /// Ed25519 signing key path (32-byte raw or 64-char hex, mode 0600).
+        #[arg(long)]
+        key: PathBuf,
+        /// Output attestation JSON path.
+        #[arg(long)]
+        out: PathBuf,
+        /// Witness identifier.
+        #[arg(long, default_value = "schlieren_mecheval_1")]
+        witness_id: String,
+        /// Target model identifier override (defaults to report architecture model_id).
+        #[arg(long)]
+        target_model: Option<String>,
+        /// Optional artifact file or directory to hash into `artifact_digests`.
+        #[arg(long)]
+        artifact: Option<PathBuf>,
+        /// Emit a Durer-compatible `DURER-COMMIT-V1` `MechEval` witness JSON fragment alongside.
+        #[arg(long)]
+        durer_witness: bool,
+        /// Timescale for `--durer-witness` (`Tau0`..`Tau5`).
+        #[arg(long, default_value = "Tau1")]
+        timescale: String,
+        /// Base weight version for `--durer-witness`.
+        #[arg(long, default_value_t = 0)]
+        base_weight_version: u64,
+        /// Optional 64-char BLAKE3 digest hex for `--durer-witness` (defaults to report BLAKE3).
+        #[arg(long)]
+        artifact_digest_hex: Option<String>,
+    },
+    /// Strictly verify an Ed25519 MechEval attestation against a JSON diff report.
+    Verify {
+        /// Path to a `schlieren-diff-v1` JSON report.
+        #[arg(long)]
+        report: PathBuf,
+        /// Path to a `schlieren-mecheval-v1` attestation JSON file.
+        #[arg(long)]
+        attestation: PathBuf,
+        /// Optional pinned 64-char Ed25519 public key hex.
+        #[arg(long)]
+        pubkey_hex: Option<String>,
+    },
+    /// Inspect open architecture presets or auto-detect from a HuggingFace config.json.
+    Arch {
+        /// Optional HuggingFace `config.json` path to inspect.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Optional built-in preset model_id (e.g. `Qwen/Qwen3.8-27B`, `google/gemma-4-31B-it`).
+        #[arg(long)]
+        model: Option<String>,
+    },
+}
+
+fn emit_report_outputs(
+    report: &DiffReport,
+    json_out: Option<&PathBuf>,
+    html_out: Option<&PathBuf>,
+) -> Result<(), SchlierenError> {
+    let json_text = render_json_report(report)?;
+    if let Some(jp) = json_out {
+        if let Some(parent) = jp.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(jp, json_text.as_bytes())?;
+    }
+    if let Some(hp) = html_out {
+        write_html_diff_card(report, None, hp)?;
+    }
+    if json_out.is_none() {
+        print!("{json_text}");
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "mode": report.mode,
+                "gate_passed": report.gate.passed,
+                "max_spectral_norm": report.summary.max_spectral_norm,
+                "global_frobenius_norm": report.summary.global_frobenius_norm,
+                "min_stable_rank": report.summary.min_stable_rank,
+                "json_path": json_out,
+                "html_path": html_out,
+            }))?
+        );
+    }
+    Ok(())
+}
+
+fn run(cli: Cli) -> Result<bool, SchlierenError> {
+    match cli.command {
+        Commands::Diff {
+            base,
+            candidate,
+            json,
+            html,
+            top_k,
+            max_spectral_norm,
+            max_top1_energy,
+            min_stable_rank,
+        } => {
+            let cfg = DiffConfig {
+                top_k,
+                max_spectral_norm,
+                max_top1_energy_ratio: max_top1_energy,
+                min_stable_rank,
+            };
+            let report = diff_checkpoints(&base, &candidate, &cfg)?;
+            emit_report_outputs(&report, json.as_ref(), html.as_ref())?;
+            Ok(report.gate.passed)
+        }
+        Commands::Inspect {
+            path,
+            json,
+            html,
+            top_k,
+            max_spectral_norm,
+            max_top1_energy,
+            min_stable_rank,
+        } => {
+            let cfg = DiffConfig {
+                top_k,
+                max_spectral_norm,
+                max_top1_energy_ratio: max_top1_energy,
+                min_stable_rank,
+            };
+            let report = inspect_artifact(&path, &cfg)?;
+            emit_report_outputs(&report, json.as_ref(), html.as_ref())?;
+            Ok(report.gate.passed)
+        }
+        Commands::Report {
+            report_json,
+            html,
+            attestation,
+        } => {
+            let report: DiffReport = serde_json::from_slice(&fs::read(&report_json)?)?;
+            let att: Option<MechEvalAttestation> = match attestation {
+                Some(p) => Some(serde_json::from_slice(&fs::read(p)?)?),
+                None => None,
+            };
+            let out = write_html_diff_card(&report, att.as_ref(), &html)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({ "html_path": out }))?
+            );
+            Ok(true)
+        }
+        Commands::Keygen { out } => {
+            let sk = generate_ed25519_signing_key()?;
+            save_signing_key_hex(&out, &sk)?;
+            let pubkey_hex = hex::encode(sk.verifying_key().to_bytes());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "signing_key_path": out,
+                    "pubkey_hex": pubkey_hex,
+                }))?
+            );
+            Ok(true)
+        }
+        Commands::Attest {
+            report,
+            key,
+            out,
+            witness_id,
+            target_model,
+            artifact,
+            durer_witness,
+            timescale,
+            base_weight_version,
+            artifact_digest_hex,
+        } => {
+            let report_bytes = fs::read(&report)?;
+            let parsed_report: DiffReport = serde_json::from_slice(&report_bytes)?;
+            let sk = load_signing_key(&key)?;
+            let model_name =
+                target_model.unwrap_or_else(|| parsed_report.architecture.model_id.clone());
+            let digests = match artifact {
+                Some(p) => digest_artifact_path(&p)?,
+                None => BTreeMap::new(),
+            };
+            let att = sign_mecheval_attestation(
+                &report_bytes,
+                &parsed_report.schema,
+                parsed_report.gate.passed,
+                &model_name,
+                &witness_id,
+                digests,
+                &sk,
+            );
+            if let Some(parent) = out.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            let mut att_json = serde_json::to_string_pretty(&att)?;
+            att_json.push('\n');
+            fs::write(&out, att_json.as_bytes())?;
+
+            let durer_payload = if durer_witness {
+                let ts = DurerTimescale::parse(&timescale)?;
+                let dg = artifact_digest_hex.unwrap_or_else(|| att.report_blake3_hex.clone());
+                Some(sign_durer_mecheval_witness(
+                    &witness_id,
+                    &sk,
+                    ts,
+                    &model_name,
+                    base_weight_version,
+                    &dg,
+                )?)
+            } else {
+                None
+            };
+
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "attestation_path": out,
+                    "report_blake3_hex": att.report_blake3_hex,
+                    "pubkey_hex": att.pubkey_hex,
+                    "gate_passed": att.gate_passed,
+                    "durer_witness": durer_payload,
+                }))?
+            );
+            Ok(true)
+        }
+        Commands::Verify {
+            report,
+            attestation,
+            pubkey_hex,
+        } => {
+            let report_bytes = fs::read(&report)?;
+            let att: MechEvalAttestation = serde_json::from_slice(&fs::read(&attestation)?)?;
+            verify_mecheval_attestation(&report_bytes, &att, pubkey_hex.as_deref())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "verified": true,
+                    "witness_id": att.witness_id,
+                    "pubkey_hex": att.pubkey_hex,
+                    "report_blake3_hex": att.report_blake3_hex,
+                    "gate_passed": att.gate_passed,
+                }))?
+            );
+            Ok(true)
+        }
+        Commands::Arch { config, model } => {
+            if let Some(cfg_path) = config {
+                let val: serde_json::Value = serde_json::from_slice(&fs::read(&cfg_path)?)?;
+                let prof = detect_architecture(Some(&val), &BTreeMap::new());
+                println!("{}", serde_json::to_string_pretty(&prof)?);
+            } else if let Some(m) = model {
+                let prof = get_arch_preset(&m)?;
+                println!("{}", serde_json::to_string_pretty(&prof)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&all_arch_presets())?);
+            }
+            Ok(true)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => {
+            eprintln!("schlieren gate check failed");
+            ExitCode::from(2)
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

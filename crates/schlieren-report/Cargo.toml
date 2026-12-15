@@ -1,0 +1,18 @@
+[package]
+name = "schlieren-report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["safetensors", "visualization", "html5", "model-card", "ai-safety"]
+categories = ["science", "visualization"]
+description = "Single-file zero-CDN interactive HTML5 Model Diff Card and JSON renderer for schlieren"
+
+[dependencies]
+schlieren-core = { version = "0.1.0", path = "../schlieren-core" }
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile = "3.27"

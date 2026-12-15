@@ -1,0 +1,193 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
+use pyo3::prelude::*;
+use schlieren_core::{
+    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, SchlierenError, all_arch_presets,
+    blake3_hex, detect_architecture, diff_checkpoints, generate_ed25519_signing_key,
+    inspect_artifact, parse_signing_key_hex, sign_durer_mecheval_witness,
+    sign_mecheval_attestation, verify_mecheval_attestation,
+};
+use schlieren_report::{render_html_diff_card, render_json_report};
+
+fn map_err(err: SchlierenError) -> PyErr {
+    match err {
+        SchlierenError::NotFound(msg) => PyFileNotFoundError::new_err(msg),
+        other => PyValueError::new_err(other.to_string()),
+    }
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "diff_checkpoints_json",
+    signature = (base_path, cand_path, top_k=3, max_spectral_norm=None, max_top1_energy_ratio=None, min_stable_rank=None)
+)]
+fn py_diff_checkpoints_json(
+    base_path: &str,
+    cand_path: &str,
+    top_k: usize,
+    max_spectral_norm: Option<f64>,
+    max_top1_energy_ratio: Option<f64>,
+    min_stable_rank: Option<f64>,
+) -> PyResult<String> {
+    let cfg = DiffConfig {
+        top_k,
+        max_spectral_norm,
+        max_top1_energy_ratio,
+        min_stable_rank,
+    };
+    let rep =
+        diff_checkpoints(Path::new(base_path), Path::new(cand_path), &cfg).map_err(map_err)?;
+    render_json_report(&rep).map_err(map_err)
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "inspect_artifact_json",
+    signature = (path, top_k=3, max_spectral_norm=None, max_top1_energy_ratio=None, min_stable_rank=None)
+)]
+fn py_inspect_artifact_json(
+    path: &str,
+    top_k: usize,
+    max_spectral_norm: Option<f64>,
+    max_top1_energy_ratio: Option<f64>,
+    min_stable_rank: Option<f64>,
+) -> PyResult<String> {
+    let cfg = DiffConfig {
+        top_k,
+        max_spectral_norm,
+        max_top1_energy_ratio,
+        min_stable_rank,
+    };
+    let rep = inspect_artifact(Path::new(path), &cfg).map_err(map_err)?;
+    render_json_report(&rep).map_err(map_err)
+}
+
+#[pyfunction]
+#[pyo3(name = "render_html_diff_card", signature = (report_json, attestation_json=None))]
+fn py_render_html_diff_card(report_json: &str, attestation_json: Option<&str>) -> PyResult<String> {
+    let report: DiffReport =
+        serde_json::from_str(report_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let att: Option<MechEvalAttestation> = match attestation_json {
+        Some(raw) => {
+            Some(serde_json::from_str(raw).map_err(|e| PyValueError::new_err(e.to_string()))?)
+        }
+        None => None,
+    };
+    Ok(render_html_diff_card(&report, att.as_ref()))
+}
+
+#[pyfunction]
+#[pyo3(name = "generate_keypair_hex")]
+fn py_generate_keypair_hex() -> PyResult<(String, String)> {
+    let sk = generate_ed25519_signing_key().map_err(map_err)?;
+    let sk_hex = hex::encode(sk.to_bytes());
+    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
+    Ok((sk_hex, pk_hex))
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "sign_mecheval_attestation_json",
+    signature = (report_json, sk_hex, witness_id="schlieren_mecheval_1", target_model=None)
+)]
+fn py_sign_mecheval_attestation_json(
+    report_json: &str,
+    sk_hex: &str,
+    witness_id: &str,
+    target_model: Option<&str>,
+) -> PyResult<String> {
+    let report: DiffReport =
+        serde_json::from_str(report_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let sk = parse_signing_key_hex(sk_hex).map_err(map_err)?;
+    let model = target_model.unwrap_or(&report.architecture.model_id);
+    let att = sign_mecheval_attestation(
+        report_json.as_bytes(),
+        &report.schema,
+        report.gate.passed,
+        model,
+        witness_id,
+        BTreeMap::new(),
+        &sk,
+    );
+    serde_json::to_string_pretty(&att).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "verify_mecheval_attestation_json",
+    signature = (report_json, attestation_json, expected_pubkey_hex=None)
+)]
+fn py_verify_mecheval_attestation_json(
+    report_json: &str,
+    attestation_json: &str,
+    expected_pubkey_hex: Option<&str>,
+) -> PyResult<bool> {
+    let att: MechEvalAttestation =
+        serde_json::from_str(attestation_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    verify_mecheval_attestation(report_json.as_bytes(), &att, expected_pubkey_hex)
+        .map_err(map_err)?;
+    Ok(true)
+}
+
+#[pyfunction]
+#[pyo3(name = "sign_durer_mecheval_witness_json")]
+fn py_sign_durer_mecheval_witness_json(
+    witness_id: &str,
+    sk_hex: &str,
+    timescale: &str,
+    target_model: &str,
+    base_weight_version: u64,
+    artifact_digest_hex: &str,
+) -> PyResult<String> {
+    let sk = parse_signing_key_hex(sk_hex).map_err(map_err)?;
+    let ts = DurerTimescale::parse(timescale).map_err(map_err)?;
+    let wit = sign_durer_mecheval_witness(
+        witness_id,
+        &sk,
+        ts,
+        target_model,
+        base_weight_version,
+        artifact_digest_hex,
+    )
+    .map_err(map_err)?;
+    serde_json::to_string_pretty(&wit).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(name = "list_arch_presets_json")]
+fn py_list_arch_presets_json() -> PyResult<String> {
+    serde_json::to_string_pretty(&all_arch_presets())
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(name = "detect_architecture_json")]
+fn py_detect_architecture_json(config_json: &str) -> PyResult<String> {
+    let val: serde_json::Value =
+        serde_json::from_str(config_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let prof = detect_architecture(Some(&val), &BTreeMap::new());
+    serde_json::to_string_pretty(&prof).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(name = "blake3_hex")]
+fn py_blake3_hex(data: &[u8]) -> String {
+    blake3_hex(data)
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(py_diff_checkpoints_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_inspect_artifact_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_render_html_diff_card, m)?)?;
+    m.add_function(wrap_pyfunction!(py_generate_keypair_hex, m)?)?;
+    m.add_function(wrap_pyfunction!(py_sign_mecheval_attestation_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_verify_mecheval_attestation_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_sign_durer_mecheval_witness_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_list_arch_presets_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_detect_architecture_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_blake3_hex, m)?)?;
+    Ok(())
+}
