@@ -2,6 +2,14 @@
 
 All notable changes to `schlieren` are documented in this file.
 
+## [0.5.1] - 2026-12-21
+
+### Added
+- **Launch Visual Suite & Interactive Showcase Hub**: Added optical hero banner (`docs/assets/schlieren-banner.jpg`), dark/light 2x Retina architecture and TV-vs-Pinsker KL diagrams (`docs/assets/{architecture,tv-vs-pinsker}-{dark,light}.png`), browser-framed money shots of all three live HTML5 cards (`docs/assets/money-shot-*.png`), reproducible asset generator (`scripts/generate_assets.py`), interactive multi-tab GitHub Pages showcase hub (`docs/index.html`), and redesigned `README.md`.
+
+### Fixed
+- **HTML5 Card SVG & Table Polish**: Eliminated SVG label clipping and TV-cap overlap on Trajectory and Interference cards; fitted all 7 Model Diff KPI cards on a single horizontal row (`minmax(150px, 1fr)`) and right-aligned numeric table headers.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

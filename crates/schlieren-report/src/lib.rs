@@ -460,7 +460,7 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>Per-Head GQA S_H Decomposition</h3>\
-            <table><thead><tr><th>Layer</th><th>Tensor</th><th>Heads</th><th>Max Head ||dW||_2</th><th>Mean Head ||dW||_2</th><th>Head Conc.</th><th>Min Head Cos</th></tr></thead>\
+            <table><thead><tr><th>Layer</th><th>Tensor</th><th>Heads</th><th class=\"num\">Max Head ||dW||_2</th><th class=\"num\">Mean Head ||dW||_2</th><th class=\"num\">Head Conc.</th><th class=\"num\">Min Head Cos</th></tr></thead>\
             <tbody>{rows}</tbody></table></div>"
         );
     }
@@ -479,7 +479,7 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>GatedDeltaNet O(d_k) Gram Invariants</h3>\
-            <table><thead><tr><th>Layer</th><th>Q Gram Drift</th><th>K Gram Drift</th><th>QK Cross-Gram Drift</th></tr></thead>\
+            <table><thead><tr><th>Layer</th><th class=\"num\">Q Gram Drift</th><th class=\"num\">K Gram Drift</th><th class=\"num\">QK Cross-Gram Drift</th></tr></thead>\
             <tbody>{rows}</tbody></table></div>"
         );
     }
@@ -499,7 +499,7 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>Double-Width Gated q_proj (Q vs Gate Split)</h3>\
-            <table><thead><tr><th>Layer</th><th>Tensor</th><th>||dW_Q||_2</th><th>||dW_Gate||_2</th><th>Gate/Q Ratio</th></tr></thead>\
+            <table><thead><tr><th>Layer</th><th>Tensor</th><th class=\"num\">||dW_Q||_2</th><th class=\"num\">||dW_Gate||_2</th><th class=\"num\">Gate/Q Ratio</th></tr></thead>\
             <tbody>{rows}</tbody></table></div>"
         );
     }
@@ -522,7 +522,7 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>Gemma 4 attention_k_eq_v Layers</h3>\
-            <table><thead><tr><th>Layer</th><th>v_proj Status</th><th>||dW_k||_F</th><th>||dW_k||_2</th></tr></thead>\
+            <table><thead><tr><th>Layer</th><th>v_proj Status</th><th class=\"num\">||dW_k||_F</th><th class=\"num\">||dW_k||_2</th></tr></thead>\
             <tbody>{rows}</tbody></table></div>"
         );
     }
@@ -545,7 +545,7 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>DoRA Direction vs. Magnitude</h3>\
-            <table><thead><tr><th>Layer</th><th>Module</th><th>Dir ||dW||_2</th><th>Dir ||dW||_F</th><th>Mag ||dm||_2</th><th>Rel Mag Shift</th></tr></thead>\
+            <table><thead><tr><th>Layer</th><th>Module</th><th class=\"num\">Dir ||dW||_2</th><th class=\"num\">Dir ||dW||_F</th><th class=\"num\">Mag ||dm||_2</th><th class=\"num\">Rel Mag Shift</th></tr></thead>\
             <tbody>{rows}</tbody></table></div>"
         );
     }
@@ -568,7 +568,7 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>MoE Router &amp; Expert Specialization</h3>\
-            <table><thead><tr><th>Layer</th><th>Router</th><th>Experts</th><th>||dW||_F</th><th>||dW||_2</th><th>Min Row Cos</th><th>Expert Frob CV</th></tr></thead>\
+            <table><thead><tr><th>Layer</th><th>Router</th><th>Experts</th><th class=\"num\">||dW||_F</th><th class=\"num\">||dW||_2</th><th class=\"num\">Min Row Cos</th><th class=\"num\">Expert Frob CV</th></tr></thead>\
             <tbody>{rows}</tbody></table></div>"
         );
     }
@@ -708,7 +708,7 @@ body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-se
 .badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
 .badge-att {{ background: rgba(34,211,238,0.16); color: #67e8f9; border: 1px solid rgba(103,232,249,0.38); }}\n\
 .badge-muted {{ background: rgba(148,163,184,0.14); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }}\n\
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
 .kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
 .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}\n\
 .kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; color: #f8fafc; }}\n\
@@ -785,8 +785,8 @@ th:hover {{ color: #e2e8f0; }}\n\
       <table id=\"tensorTable\">\n\
         <thead><tr>\n\
           <th>Tensor</th><th>Layer</th><th>Group</th><th>Shape</th>\n\
-          <th>||dW||_F</th><th>Rel ||dW||_F</th><th>||dW||_2</th>\n\
-          <th>Top-1</th><th>Top-3</th><th>Stable Rank</th><th>Intruder</th><th>Singular Values</th><th>Cosine</th>\n\
+          <th class=\"num\">||dW||_F</th><th class=\"num\">Rel ||dW||_F</th><th class=\"num\">||dW||_2</th>\n\
+          <th class=\"num\">Top-1</th><th class=\"num\">Top-3</th><th class=\"num\">Stable Rank</th><th class=\"num\">Intruder</th><th>Singular Values</th><th class=\"num\">Cosine</th>\n\
         </tr></thead>\n\
         <tbody>{tensor_rows}</tbody>\n\
       </table>\n\
@@ -1511,7 +1511,7 @@ body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-se
 .badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
 .badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
 .badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
 .kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
 .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}\n\
 .kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}\n\
@@ -1743,7 +1743,7 @@ body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-se
 .badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
 .badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
 .badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
 .kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
 .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}\n\
 .kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}\n\

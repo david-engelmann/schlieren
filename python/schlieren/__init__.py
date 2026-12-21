@@ -11,7 +11,7 @@ from schlieren import _native
 from schlieren.hub import inspect_hf_header
 from schlieren.probes import load_anchor_probes
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 __all__ = [
     "__version__",

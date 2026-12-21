@@ -3,145 +3,325 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>schlieren Model Diff Card - step_3_hot_rft</title>
+<title>schlieren - Interactive White-Box Weight-Diff &amp; Mechanistic Audit Workbench</title>
 <style>
-:root { color-scheme: dark; --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #22d3ee; --pass: #10b981; --fail: #f43f5e; }
+:root {
+  color-scheme: dark;
+  --bg: #070b14;
+  --surface: #0d1322;
+  --card: #111827;
+  --border: #1f2937;
+  --border-hi: #334155;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --cyan: #22d3ee;
+  --amber: #f59e0b;
+  --emerald: #10b981;
+}
 * { box-sizing: border-box; }
-body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
-.wrap { max-width: 1280px; margin: 0 auto; padding: 24px; }
-.hero { background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }
-.hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
-.brand { font-size: 22px; font-weight: 700; letter-spacing: 0.02em; color: #f8fafc; }
-.brand span { color: var(--accent); }
-.meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 18px; margin-top: 12px; font-size: 13px; color: #cbd5e1; }
-.badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.badge-pass { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }
-.badge-fail { background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }
-.badge-att { background: rgba(34,211,238,0.16); color: #67e8f9; border: 1px solid rgba(103,232,249,0.38); }
-.badge-muted { background: rgba(148,163,184,0.14); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }
-.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-.kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; color: #f8fafc; }
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
-.panel h2 { margin: 0 0 12px 0; font-size: 15px; color: #f8fafc; }
-.subcard { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
-.subcard h3 { margin: 0 0 8px 0; font-size: 13px; color: #cbd5e1; }
-.chart-svg { width: 100%; height: auto; display: block; }
-.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
-input, select, button { background: #020617; color: var(--text); border: 1px solid #334155; border-radius: 6px; padding: 7px 10px; font-size: 13px; }
-button { cursor: pointer; background: #082f49; border-color: #0284c7; }
-button:hover { background: #0369a1; }
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
-th { color: #94a3b8; font-weight: 600; cursor: pointer; user-select: none; }
-th:hover { color: #e2e8f0; }
-.num { text-align: right; font-variant-numeric: tabular-nums; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.pill { background: #1e293b; color: #cbd5e1; padding: 2px 7px; border-radius: 999px; font-size: 11px; }
-.muted { color: var(--muted); font-size: 13px; }
-.alert-fail { background: rgba(244,63,94,0.14); border: 1px solid rgba(251,113,133,0.45); color: #fecdd3; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: radial-gradient(circle at 18% 0%, #0b2442 0%, #070b14 48%, #04070e 100%);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+a { color: var(--cyan); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1320px; margin: 0 auto; padding: 28px 24px 64px; }
+.nav {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
+}
+.brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #f8fafc; display: flex; align-items: center; gap: 10px; }
+.brand-dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--cyan), var(--amber)); display: inline-block; }
+.ver-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600;
+  color: #67e8f9; background: rgba(34,211,238,0.12); border: 1px solid rgba(34,211,238,0.35);
+  border-radius: 999px; padding: 2px 9px;
+}
+.nav-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); }
+.nav-links a { color: #cbd5e1; }
+.nav-links a:hover { color: var(--cyan); text-decoration: none; }
+.hero {
+  display: grid; grid-template-columns: 1.35fr 1fr; gap: 28px; align-items: center;
+  padding: 36px 0 30px;
+}
+@media (max-width: 920px) { .hero { grid-template-columns: 1fr; } }
+.kicker {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--cyan); margin-bottom: 12px;
+}
+.hero h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.05; letter-spacing: -0.03em; margin: 0 0 14px; color: #f8fafc; }
+.hero p { font-size: 16px; color: #cbd5e1; margin: 0 0 22px; max-width: 60ch; }
+.install-grid { display: grid; gap: 10px; }
+.install-box {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  background: var(--surface); border: 1px solid var(--border-hi); border-radius: 10px;
+  padding: 11px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+}
+.install-box code { color: #f1f5f9; }
+.copy-btn {
+  background: #0f172a; color: #cbd5e1; border: 1px solid #334155; border-radius: 6px;
+  padding: 5px 10px; font-size: 12px; cursor: pointer; font-family: inherit;
+}
+.copy-btn:hover { border-color: var(--cyan); color: #f8fafc; }
+.hero-banner {
+  border-radius: 14px; overflow: hidden; border: 1px solid var(--border-hi);
+  box-shadow: 0 20px 60px rgba(0,0,0,0.55); background: #0d1117;
+}
+.hero-banner img { width: 100%; height: auto; display: block; }
+.cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.btn {
+  display: inline-block; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--border-hi); background: var(--card); color: #e2e8f0;
+}
+.btn-primary { background: linear-gradient(135deg, #0891b2, #0284c7); border-color: #38bdf8; color: #f8fafc; }
+.btn:hover { text-decoration: none; border-color: var(--cyan); }
+.section { margin-top: 38px; }
+.section-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+  gap: 12px; margin-bottom: 14px;
+}
+.section h2 { font-size: 20px; margin: 0; color: #f8fafc; letter-spacing: -0.015em; }
+.section-sub { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tab {
+  background: var(--surface); color: #cbd5e1; border: 1px solid var(--border-hi);
+  border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tab.active { background: rgba(34,211,238,0.16); color: #67e8f9; border-color: var(--cyan); }
+.viewer {
+  border-radius: 14px; overflow: hidden; border: 1px solid var(--border-hi);
+  background: #020617; box-shadow: 0 24px 64px rgba(0,0,0,0.6);
+}
+.viewer-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 10px 16px; background: #0f172a; border-bottom: 1px solid var(--border);
+  font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted);
+}
+.dots { display: flex; gap: 7px; }
+.dots span { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.viewer iframe { width: 100%; height: 780px; border: 0; display: block; background: #020617; }
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 960px) { .gallery { grid-template-columns: 1fr; } }
+.gcard {
+  display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border);
+  border-radius: 12px; overflow: hidden; transition: border-color 0.15s ease;
+}
+.gcard:hover { border-color: var(--cyan); text-decoration: none; }
+.gcard img { width: 100%; height: auto; display: block; border-bottom: 1px solid var(--border); }
+.gcard-body { padding: 14px 16px; }
+.gcard-title { font-size: 14px; font-weight: 700; color: #f8fafc; margin-bottom: 4px; }
+.gcard-desc { font-size: 12.5px; color: var(--muted); margin: 0; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
+.fig-card {
+  background: #0d1117; border: 1px solid var(--border); border-radius: 12px;
+  padding: 14px; overflow: hidden;
+}
+.fig-card img { width: 100%; height: auto; display: block; border-radius: 8px; }
+.fig-cap { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+.cli-panel {
+  background: #0d1117; border: 1px solid var(--border); border-radius: 12px;
+  padding: 18px 20px; overflow-x: auto;
+}
+.cli-panel pre {
+  margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65; color: #e2e8f0;
+}
+.foot {
+  margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+  font-size: 12.5px; color: var(--muted);
+}
 </style>
 </head>
 <body>
 <div class="wrap">
-<div class="hero">
-<div class="hero-top">
-<div class="brand"><span>schlieren</span> Model Diff Card</div>
-<div class="badges"><span class="badge badge-pass">GATE PASS</span><span class="badge badge-att" title="Ed25519 MechEval Attestation">ATTESTED: schlieren_mecheval_demo (pk:74e31fafebb2 blake3:41bc80d6ac18)</span></div>
-</div>
-<div class="meta-grid">
-<div><strong>Mode:</strong> full_diff</div>
-<div><strong>Architecture:</strong> qwen3_8_hybrid (4 layers, d=8)</div>
-<div><strong>Base:</strong> <span class="mono">base_qwen3_8_hybrid</span></div>
-<div><strong>Candidate:</strong> <span class="mono">step_3_hot_rft</span></div>
-</div>
-</div>
+  <nav class="nav">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>schlieren</span>
+      <span class="ver-pill">v0.5.1</span>
+    </div>
+    <div class="nav-links">
+      <a href="demo_card.html">Diff Card</a>
+      <a href="trajectory_demo.html">Trajectory Card</a>
+      <a href="interference_demo.html">LoRA Interference</a>
+      <a href="https://github.com/david-engelmann/schlieren">GitHub</a>
+      <a href="https://crates.io/crates/schlieren">crates.io</a>
+      <a href="https://pypi.org/project/schlieren/">PyPI</a>
+      <a href="https://docs.rs/schlieren-core">docs.rs</a>
+    </div>
+  </nav>
 
-<div class="kpis">
-<div class="kpi"><div class="kpi-label">Max Spectral Norm ||dW||_2</div><div class="kpi-val">0.135764</div></div>
-<div class="kpi"><div class="kpi-label">Global Frobenius ||dW||_F</div><div class="kpi-val">0.166460</div></div>
-<div class="kpi"><div class="kpi-label">Min Stable Rank</div><div class="kpi-val">1.000</div></div>
-<div class="kpi"><div class="kpi-label">Max Top-1 Energy Ratio</div><div class="kpi-val">1.0000</div></div>
-<div class="kpi"><div class="kpi-label">Mean Top-3 Energy Ratio</div><div class="kpi-val">1.0000</div></div>
-<div class="kpi"><div class="kpi-label">Max Intruder Score</div><div class="kpi-val">0.0000</div></div>
-<div class="kpi"><div class="kpi-label">Tensors Audited</div><div class="kpi-val">9</div></div>
+  <header class="hero">
+    <div>
+      <div class="kicker">Zero-Copy Rust Core &middot; PyTorch GPU Audits &middot; Ed25519</div>
+      <h1>See inside every post-training update.</h1>
+      <p>
+        Named after Schlieren optical imaging, <strong>schlieren</strong> renders invisible weight
+        drift, Shuttleworth intruder dimensions, TV vs. Pinsker KL gaps, and multi-round LoRA
+        interference into single-file, zero-CDN HTML5 cards and cryptographically signed
+        <code>MechEval</code> attestations.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#live-viewer">Explore Live Dashboards</a>
+        <a class="btn" href="https://github.com/david-engelmann/schlieren">View on GitHub</a>
+        <a class="btn" href="https://github.com/david-engelmann/schlieren/releases/tag/v0.5.1">Release v0.5.1</a>
+      </div>
+    </div>
+    <div class="install-grid">
+      <div class="hero-banner">
+        <img src="assets/schlieren-banner.jpg" alt="schlieren optical interferometer banner">
+      </div>
+      <div class="install-box">
+        <code>cargo install schlieren</code>
+        <button class="copy-btn" type="button" data-copy="cargo install schlieren">Copy</button>
+      </div>
+      <div class="install-box">
+        <code>pip install "schlieren[gpu]"</code>
+        <button class="copy-btn" type="button" data-copy='pip install "schlieren[gpu]"'>Copy</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="section" id="live-viewer">
+    <div class="section-head">
+      <div>
+        <h2>Interactive Live Dashboards</h2>
+        <p class="section-sub">Switch tabs to inspect real zero-CDN HTML5 reports generated by <code>examples/demo_diff.py</code>.</p>
+      </div>
+      <div class="tabs">
+        <button class="tab active" type="button" data-src="demo_card.html" data-url="david-engelmann.github.io/schlieren/demo_card.html">Model Diff Card</button>
+        <button class="tab" type="button" data-src="trajectory_demo.html" data-url="david-engelmann.github.io/schlieren/trajectory_demo.html">Trajectory (TV vs. Pinsker)</button>
+        <button class="tab" type="button" data-src="interference_demo.html" data-url="david-engelmann.github.io/schlieren/interference_demo.html">LoRA Interference</button>
+        <a class="btn" id="openFull" href="demo_card.html" target="_blank" rel="noopener">Open Fullscreen</a>
+      </div>
+    </div>
+    <div class="viewer">
+      <div class="viewer-bar">
+        <div class="dots">
+          <span style="background:#f43f5e"></span>
+          <span style="background:#f59e0b"></span>
+          <span style="background:#10b981"></span>
+        </div>
+        <span id="viewerUrl">david-engelmann.github.io/schlieren/demo_card.html</span>
+        <span>zero-CDN &middot; offline</span>
+      </div>
+      <iframe id="cardFrame" src="demo_card.html" title="schlieren interactive dashboard"></iframe>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2>Dashboard Gallery</h2>
+        <p class="section-sub">Every card is a single self-contained HTML5 file with embedded JSON export and inline SVG charts.</p>
+      </div>
+    </div>
+    <div class="gallery">
+      <a class="gcard" href="demo_card.html">
+        <img src="assets/money-shot-diff-card.png" alt="schlieren Model Diff Card preview">
+        <div class="gcard-body">
+          <div class="gcard-title">Model Diff Card</div>
+          <p class="gcard-desc">Spectral &amp; Frobenius norms, stable rank, intruder scores, GMT-Hybrid invariants, K-FAC IGS, Linear CKA, and Ed25519 badge.</p>
+        </div>
+      </a>
+      <a class="gcard" href="trajectory_demo.html">
+        <img src="assets/money-shot-trajectory.png" alt="schlieren Trajectory Card preview">
+        <div class="gcard-body">
+          <div class="gcard-title">Trajectory Card (TV vs. Pinsker KL)</div>
+          <p class="gcard-desc">Path tortuosity, measured mean TV vs. Pinsker sqrt(KL / 2) gap (mean 7.51x), TV caps, and round cosine heatmap.</p>
+        </div>
+      </a>
+      <a class="gcard" href="interference_demo.html">
+        <img src="assets/money-shot-interference.png" alt="schlieren LoRA Chain Interference Card preview">
+        <div class="gcard-body">
+          <div class="gcard-title">LoRA Chain Interference Card</div>
+          <p class="gcard-desc">Exact factorized cos(Delta_r, Delta_r-1), undone share, output subspace overlap, principal angles, and drift efficiency.</p>
+        </div>
+      </a>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2>Architecture &amp; Compounding Discovery</h2>
+        <p class="section-sub">Pure Rust CPU geometry paired with optional PyTorch GPU curvature and causal circuit audits.</p>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="fig-card">
+        <img src="assets/architecture-dark.png" alt="schlieren architecture diagram">
+        <div class="fig-cap">Four-stage pipeline from safetensors/GGUF/LoRA checkpoints to zero-CDN HTML5 cards and Ed25519 attestations.</div>
+      </div>
+      <div class="fig-card">
+        <img src="assets/tv-vs-pinsker-dark.png" alt="Measured TV vs Pinsker KL upper bound chart">
+        <div class="fig-cap">Measured total-variation drift runs 6.8x to 8.2x below the Pinsker KL bound sqrt(KL / 2) on Durer Dec 18-19 compounding runs.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2>60-Second CLI Quickstart</h2>
+        <p class="section-sub">Works identically via the native Rust binary (<code>schlieren</code>) or Python CLI (<code>python -m schlieren</code>).</p>
+      </div>
+    </div>
+    <div class="cli-panel">
+<pre># 1. Diff two checkpoints (safetensors or GGUF) or a PEFT LoRA / DoRA adapter
+schlieren diff ./base_model ./candidate_or_lora --json diff.json --html card.html --summary
+
+# 2. Diagnose exact factorized interference across compounded LoRA rounds
+schlieren interference --adapters ./round_1 ./round_2 ./round_3 --json inter.json --html interference.html
+
+# 3. Trajectory card with TV vs. Pinsker KL gap and round cosine heatmap
+schlieren trajectory ./base ./step_1 ./step_2 --drift-metrics drift.json --interference inter.json --html trajectory.html
+
+# 4. Emit and verify a native durer-mech-eval-v1 Ed25519 attestation
+schlieren keygen --out mecheval.sk
+schlieren attest --report diff.json --key mecheval.sk --format durer-mech-v1 --out durer_mech.json
+schlieren verify --attestation durer_mech.json</pre>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>schlieren &middot; Apache-2.0 License &middot; David Engelmann</span>
+    <span>Zero external CDN requests &middot; Strictly ASCII source</span>
+  </footer>
 </div>
-<div class="charts">
-<div class="panel"><h2>Layerwise Spectral &amp; Frobenius Norms</h2><svg viewBox="0 0 820 210" class="chart-svg" role="img" aria-label="Layerwise Spectral and Frobenius Norms"><rect x="0" y="0" width="820" height="210" fill="#0f172a" rx="8"/><line x1="52.0" y1="176.0" x2="800.0" y2="176.0" stroke="#334155" stroke-width="1"/><line x1="52.0" y1="22.0" x2="52.0" y2="176.0" stroke="#334155" stroke-width="1"/><text x="8" y="31.0" fill="#94a3b8" font-size="10">0.136</text><text x="8" y="176.0" fill="#94a3b8" font-size="10">0.000</text><rect x="131.50" y="143.92" width="28.00" height="32.08" fill="#38bdf8" rx="2"><title>L0 (gated_deltanet) spec=0.02828 frob=0.03298</title></rect><rect x="318.50" y="124.67" width="28.00" height="51.33" fill="#38bdf8" rx="2"><title>L1 (gated_deltanet) spec=0.04525 frob=0.04561</title></rect><rect x="505.50" y="22.00" width="28.00" height="154.00" fill="#38bdf8" rx="2"><title>L2 (gated_deltanet) spec=0.13576 frob=0.14886</title></rect><rect x="692.50" y="123.71" width="28.00" height="52.29" fill="#f59e0b" rx="2"><title>L3 (full_attention_gated_q) spec=0.04610 frob=0.04880</title></rect><polyline fill="none" stroke="#fb7185" stroke-width="2" points="145.50,141.88 332.50,128.82 519.50,22.00 706.50,125.52"/><text x="145.50" y="200.00" fill="#94a3b8" font-size="10" text-anchor="middle">L0</text><text x="332.50" y="200.00" fill="#94a3b8" font-size="10" text-anchor="middle">L1</text><text x="519.50" y="200.00" fill="#94a3b8" font-size="10" text-anchor="middle">L2</text><text x="706.50" y="200.00" fill="#94a3b8" font-size="10" text-anchor="middle">L3</text><text x="800.0" y="15" fill="#cbd5e1" font-size="11" text-anchor="end">Bars: max ||dW||_2 | Line: ||dW||_F (max 0.149)</text></svg></div>
-<div class="panel"><h2>Layerwise Stable Rank &amp; Rank-1 Concentration</h2><svg viewBox="0 0 820 190" class="chart-svg" role="img" aria-label="Stable Rank and Rank-1 Energy"><rect x="0" y="0" width="820" height="190" fill="#0f172a" rx="8"/><line x1="52.0" y1="158.0" x2="800.0" y2="158.0" stroke="#334155" stroke-width="1"/><line x1="52.0" y1="22.0" x2="52.0" y2="158.0" stroke="#334155" stroke-width="1"/><text x="8" y="31.0" fill="#94a3b8" font-size="10">1.0</text><text x="8" y="158.0" fill="#94a3b8" font-size="10">0.0</text><polyline fill="none" stroke="#34d399" stroke-width="2" points="145.50,22.00 332.50,22.00 519.50,22.00 706.50,22.00"/><polyline fill="none" stroke="#f59e0b" stroke-width="1.7" stroke-dasharray="4 3" points="145.50,22.00 332.50,22.00 519.50,22.00 706.50,22.00"/><circle cx="145.50" cy="22.00" r="3" fill="#34d399"><title>L0 min_stable_rank=1.00 mean_top1=1.000</title></circle><circle cx="332.50" cy="22.00" r="3" fill="#34d399"><title>L1 min_stable_rank=1.00 mean_top1=1.000</title></circle><circle cx="519.50" cy="22.00" r="3" fill="#34d399"><title>L2 min_stable_rank=1.00 mean_top1=1.000</title></circle><circle cx="706.50" cy="22.00" r="3" fill="#34d399"><title>L3 min_stable_rank=1.00 mean_top1=1.000</title></circle><text x="800.0" y="15" fill="#cbd5e1" font-size="11" text-anchor="end">Green: min stable rank | Dashed amber: mean top-1 energy (0..1)</text></svg></div>
-</div>
-<div class="panel">
-<h2>GMT-Hybrid Symmetry Invariants (GQA count: 0)</h2>
-<div class="subcard"><h3>GatedDeltaNet O(d_k) Gram Invariants</h3><table><thead><tr><th>Layer</th><th>Q Gram Drift</th><th>K Gram Drift</th><th>QK Cross-Gram Drift</th></tr></thead><tbody><tr><td>L0</td><td class="num">0.032800</td><td class="num">0.038112</td><td class="num">0.021920</td></tr><tr><td>L1</td><td class="num">0.063488</td><td class="num">0.011488</td><td class="num">0.041984</td></tr></tbody></table></div><div class="subcard"><h3>Double-Width Gated q_proj (Q vs Gate Split)</h3><table><thead><tr><th>Layer</th><th>Tensor</th><th>||dW_Q||_2</th><th>||dW_Gate||_2</th><th>Gate/Q Ratio</th></tr></thead><tbody><tr><td>L3</td><td class="mono">model.layers.3.self_attn.q_proj.weight</td><td class="num">0.042000</td><td class="num">0.019000</td><td class="num">0.4524</td></tr></tbody></table></div><div class="subcard"><h3>MoE Router &amp; Expert Specialization</h3><table><thead><tr><th>Layer</th><th>Router</th><th>Experts</th><th>||dW||_F</th><th>||dW||_2</th><th>Min Row Cos</th><th>Expert Frob CV</th></tr></thead><tbody><tr><td>L2</td><td class="mono">model.layers.2.block_sparse_moe.gate.weight</td><td>4 (2 obs)</td><td class="num">0.060000</td><td class="num">0.060000</td><td class="num">0.9992</td><td class="num">0.8462</td></tr></tbody></table></div>
-</div>
-<div class="panel"><h2>White-Box Mechanistic &amp; Curvature Audits</h2><div class="kpis"><div class="kpi"><div class="kpi-label">Fisher-Rao IGS [kfac] (PASS)</div><div class="kpi-val">0.014820</div><div class="muted">samples: 256 | lmsys_pile_ood_slice</div></div><div class="kpi"><div class="kpi-label">Delta-Crosscoder + MNEME (PASS)</div><div class="kpi-val">0.0333</div><div class="muted">novel: 28 | filtered: 14 | R2: 0.964</div></div><div class="kpi"><div class="kpi-label">5-step EAP-IG causal CPR (PASS)</div><div class="kpi-val">0.9870</div><div class="muted">edges: 47/48 | CLT L0: 18.4 | QK drift: 0.0082</div></div><div class="kpi"><div class="kpi-label">Contrastive Logit Amp (PASS)</div><div class="kpi-val">1.1400 nats</div><div class="muted">mean |dLogit|: 0.0820 | top_k=16</div></div><div class="kpi"><div class="kpi-label">PVG Goodhart Gap (PASS)</div><div class="kpi-val">0.0150</div><div class="muted">bypass: 0.015 | acc: 0.969 | n=64</div></div><div class="kpi"><div class="kpi-label">Linear CKA Drift (PASS)</div><div class="kpi-val">0.9580</div><div class="muted">min: 0.9210 (L3) | sub: 0.942 | n=64</div></div></div><div class="subcard"><h3>Per-Layer Fisher-Rao IGS Curvature Sensitivity</h3><svg viewBox="0 0 820 165" class="chart-svg" role="img" aria-label="Per-Layer Fisher-Rao IGS"><rect x="0" y="0" width="820" height="165" fill="#0f172a" rx="8"/><line x1="52.0" y1="135.0" x2="800.0" y2="135.0" stroke="#334155" stroke-width="1"/><text x="8" y="31.0" fill="#94a3b8" font-size="10">0.0051</text><text x="8" y="135.0" fill="#94a3b8" font-size="10">0.0000</text><rect x="129.50" y="88.65" width="32.00" height="46.35" fill="#38bdf8" rx="2"><title>layer_0 IGS=0.002100</title></rect><rect x="316.50" y="59.96" width="32.00" height="75.04" fill="#38bdf8" rx="2"><title>layer_1 IGS=0.003400</title></rect><rect x="503.50" y="42.30" width="32.00" height="92.70" fill="#38bdf8" rx="2"><title>layer_2 IGS=0.004200</title></rect><rect x="690.50" y="22.00" width="32.00" height="113.00" fill="#38bdf8" rx="2"><title>layer_3 IGS=0.005120</title></rect><text x="145.50" y="157.00" fill="#94a3b8" font-size="10" text-anchor="middle">layer_0</text><text x="332.50" y="157.00" fill="#94a3b8" font-size="10" text-anchor="middle">layer_1</text><text x="519.50" y="157.00" fill="#94a3b8" font-size="10" text-anchor="middle">layer_2</text><text x="706.50" y="157.00" fill="#94a3b8" font-size="10" text-anchor="middle">layer_3</text></svg></div><div class="subcard"><h3>Per-Layer Linear CKA Representation Similarity</h3><svg viewBox="0 0 760 210" class="chart-svg" role="img" aria-label="Per-Layer Linear CKA"><rect x="0" y="0" width="760" height="210" fill="#0f172a" rx="8"/><line x1="48.0" y1="176.0" x2="744.0" y2="176.0" stroke="#334155" stroke-width="1"/><text x="8" y="27.0" fill="#94a3b8" font-size="10">1.00</text><text x="8" y="176.0" fill="#94a3b8" font-size="10">0.00</text><rect x="122.0" y="19.7" width="26.0" height="156.3" fill="#22d3ee" rx="2"><title>L0: CKA=0.9890</title></rect><rect x="296.0" y="22.1" width="26.0" height="153.9" fill="#22d3ee" rx="2"><title>L1: CKA=0.9740</title></rect><rect x="470.0" y="26.2" width="26.0" height="149.8" fill="#22d3ee" rx="2"><title>L2: CKA=0.9480</title></rect><rect x="644.0" y="30.5" width="26.0" height="145.5" fill="#22d3ee" rx="2"><title>L3: CKA=0.9210</title></rect><text x="135.0" y="200.0" text-anchor="middle" fill="#94a3b8" font-size="10">L0</text><text x="309.0" y="200.0" text-anchor="middle" fill="#94a3b8" font-size="10">L1</text><text x="483.0" y="200.0" text-anchor="middle" fill="#94a3b8" font-size="10">L2</text><text x="657.0" y="200.0" text-anchor="middle" fill="#94a3b8" font-size="10">L3</text></svg></div></div>
-<div class="panel">
-<h2>Per-Tensor SVD &amp; Diff Geometry</h2>
-<div class="controls">
-<input id="search" type="search" placeholder="Filter tensor name...">
-<select id="groupFilter"><option value="">All layer groups</option><option value="full_attention_gated_q">full_attention_gated_q</option><option value="gated_deltanet">gated_deltanet</option></select>
-<select id="sortBy">
-<option value="spec">Sort: Spectral Norm (desc)</option>
-<option value="frob">Sort: Frobenius Norm (desc)</option>
-<option value="sr">Sort: Stable Rank (asc)</option>
-<option value="top1">Sort: Top-1 Energy (desc)</option>
-<option value="intr">Sort: Intruder Score (desc)</option>
-</select>
-<button id="dlJson" type="button">Download JSON</button>
-</div>
-<div class="table-wrap">
-<table id="tensorTable">
-<thead><tr>
-<th>Tensor</th><th>Layer</th><th>Group</th><th>Shape</th>
-<th>||dW||_F</th><th>Rel ||dW||_F</th><th>||dW||_2</th>
-<th>Top-1</th><th>Top-3</th><th>Stable Rank</th><th>Intruder</th><th>Singular Values</th><th>Cosine</th>
-</tr></thead>
-<tbody><tr data-group="gated_deltanet" data-name="model.layers.2.block_sparse_moe.experts.0.w1.weight" data-spec="0.135764482095" data-frob="0.135764482095" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.2.block_sparse_moe.experts.0.w1.weight</td><td>2</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.135764</td><td class="num">0.240000</td><td class="num">0.135764</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.1358, 0.0000, 0.0000</td><td class="num">1.000000</td></tr><tr data-group="gated_deltanet" data-name="model.layers.2.block_sparse_moe.gate.weight" data-spec="0.060000002384" data-frob="0.060000002384" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000010537"><td class="mono">model.layers.2.block_sparse_moe.gate.weight</td><td>2</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.060000</td><td class="num">0.021213</td><td class="num">0.060000</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0600, 0.0000, 0.0000</td><td class="num">0.999780</td></tr><tr data-group="full_attention_gated_q" data-name="model.layers.3.self_attn.q_proj.weight" data-spec="0.046097721519" data-frob="0.046097721519" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="-1.000000000000"><td class="mono">model.layers.3.self_attn.q_proj.weight</td><td>3</td><td><span class="pill">full_attention_gated_q</span></td><td class="mono">16x8</td><td class="num">0.046098</td><td class="num">-</td><td class="num">0.046098</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">-</td><td class="mono">0.0461, 0.0000, 0.0000</td><td class="num">0.000000</td></tr><tr data-group="gated_deltanet" data-name="model.layers.1.linear_attn.q_proj.weight" data-spec="0.045254883561" data-frob="0.045254883561" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.1.linear_attn.q_proj.weight</td><td>1</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.045255</td><td class="num">0.066667</td><td class="num">0.045255</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0453, 0.0000, 0.0000</td><td class="num">1.000000</td></tr><tr data-group="gated_deltanet" data-name="model.layers.0.linear_attn.q_proj.weight" data-spec="0.028284244273" data-frob="0.028284244273" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.0.linear_attn.q_proj.weight</td><td>0</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.028284</td><td class="num">0.050000</td><td class="num">0.028284</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0283, 0.0000, 0.0000</td><td class="num">1.000000</td></tr><tr data-group="gated_deltanet" data-name="model.layers.0.linear_attn.k_proj.weight" data-spec="0.016970597140" data-frob="0.016970597140" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.0.linear_attn.k_proj.weight</td><td>0</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.016971</td><td class="num">0.015000</td><td class="num">0.016971</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0170, 0.0000, 0.0000</td><td class="num">1.000000</td></tr><tr data-group="full_attention_gated_q" data-name="model.layers.3.self_attn.o_proj.weight" data-spec="0.015999972820" data-frob="0.015999972820" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.3.self_attn.o_proj.weight</td><td>3</td><td><span class="pill">full_attention_gated_q</span></td><td class="mono">8x8</td><td class="num">0.016000</td><td class="num">0.020000</td><td class="num">0.016000</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0160, 0.0000, 0.0000</td><td class="num">1.000000</td></tr><tr data-group="gated_deltanet" data-name="model.layers.2.block_sparse_moe.experts.1.w1.weight" data-spec="0.011313689280" data-frob="0.011313689280" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.2.block_sparse_moe.experts.1.w1.weight</td><td>2</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.011314</td><td class="num">0.020000</td><td class="num">0.011314</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0113, 0.0000, 0.0000</td><td class="num">1.000000</td></tr><tr data-group="gated_deltanet" data-name="model.layers.1.linear_attn.k_proj.weight" data-spec="0.005656865713" data-frob="0.005656865713" data-sr="1.000000000000" data-top1="1.000000000000" data-intr="0.000000000000"><td class="mono">model.layers.1.linear_attn.k_proj.weight</td><td>1</td><td><span class="pill">gated_deltanet</span></td><td class="mono">4x8</td><td class="num">0.005657</td><td class="num">0.005556</td><td class="num">0.005657</td><td class="num">1.0000</td><td class="num">1.0000</td><td class="num">1.000</td><td class="num">0.0000</td><td class="mono">0.0057, 0.0000, 0.0000</td><td class="num">1.000000</td></tr></tbody>
-</table>
-</div>
-</div>
-</div>
-<script id="schlieren-data" type="application/json">{"schema":"schlieren-diff-v1","mode":"full_diff","base_path":"base_qwen3_8_hybrid","candidate_path":"step_3_hot_rft","config":{"top_k":3,"max_spectral_norm":0.25,"max_top1_energy_ratio":null,"min_stable_rank":null},"architecture":{"model_id":"qwen3_8_hybrid","model_family":"qwen3_8_hybrid","license":null,"num_layers":4,"hidden_dim":8,"ffn_dim":0,"vocab_size":0,"tied_embeddings":false,"norm_type":"zero_centered_one_plus_w_rmsnorm","activation":"SwiGLU","logit_softcap":null,"layer_groups":[{"name":"full_attention_gated_q","count":1,"attention_type":"full_attention","num_q_heads":2,"num_kv_heads":2,"head_dim":4,"has_v_proj":true,"has_double_width_gated_q":true,"symmetry_group":"split_q_gate_GL(d_k)","window_size":null,"partial_rope_dims":null,"layer_indices":[3]},{"name":"gated_deltanet","count":3,"attention_type":"Qwen3_5GatedDeltaNet","num_q_heads":2,"num_kv_heads":2,"head_dim":128,"has_v_proj":true,"has_double_width_gated_q":false,"symmetry_group":"O(d_k)","window_size":null,"partial_rope_dims":null,"layer_indices":[0,1,2]}],"detection_source":"config+tensors"},"summary":{"tensor_count":9,"total_params":416,"global_frobenius_norm":0.16646019874520196,"max_spectral_norm":0.13576448209450462,"max_top1_energy_ratio":1.0,"mean_top3_energy_ratio":1.0,"min_stable_rank":1.0,"base_only_count":0,"candidate_only_count":0,"max_intruder_score":1.0536712127723509e-8},"gate":{"passed":true,"violations":[]},"layers":[{"layer_index":0,"layer_group":"gated_deltanet","tensor_count":2,"frobenius_norm":0.03298483956941988,"max_spectral_norm":0.028284244273478858,"mean_top1_energy_ratio":1.0,"min_stable_rank":1.0},{"layer_index":1,"layer_group":"gated_deltanet","tensor_count":2,"frobenius_norm":0.04560706760784209,"max_spectral_norm":0.04525488356063289,"mean_top1_energy_ratio":1.0,"min_stable_rank":1.0},{"layer_index":2,"layer_group":"gated_deltanet","tensor_count":3,"frobenius_norm":0.1488623338847549,"max_spectral_norm":0.13576448209450462,"mean_top1_energy_ratio":1.0,"min_stable_rank":1.0},{"layer_index":3,"layer_group":"full_attention_gated_q","tensor_count":2,"frobenius_norm":0.04879548195754651,"max_spectral_norm":0.04609772151874195,"mean_top1_energy_ratio":1.0,"min_stable_rank":1.0}],"gmt_hybrid":{"gqa_layer_count":0,"gqa_heads":[],"dora_layers":[],"moe_routers":[{"layer_index":2,"router_tensor":"model.layers.2.block_sparse_moe.gate.weight","num_experts":4,"router_frobenius_norm":0.06000000238418579,"router_spectral_norm":0.06000000238418579,"min_expert_cosine":0.9991893194089496,"expert_frob_cv":0.8461540665852835,"expert_count_observed":2}],"gated_deltanet_gram":[{"layer_index":0,"q_gram_drift":0.0327999684333804,"k_gram_drift":0.03811207722473165,"qk_cross_gram_drift":0.021919949846267876},{"layer_index":1,"q_gram_drift":0.06348807040405369,"k_gram_drift":0.011488023674011805,"qk_cross_gram_drift":0.041984043804170326}],"double_width_gated_q":[{"layer_index":3,"tensor_name":"model.layers.3.self_attn.q_proj.weight","q_frobenius_norm":0.041999999433755875,"q_spectral_norm":0.041999999433755875,"gate_frobenius_norm":0.01899999938905239,"gate_spectral_norm":0.01899999938905239,"gate_to_q_ratio":0.45238094392281103}],"gemma_k_eq_v_layers":[]},"tensors":[{"name":"model.layers.2.block_sparse_moe.experts.0.w1.weight","layer_index":2,"module":"block_sparse_moe.experts.0.w1.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.13576448209450462,"relative_frobenius_norm":0.23999996125698145,"spectral_norm":0.13576448209450462,"top_singular_values":[0.13576448209450462,0.0,0.0],"top1_energy_ratio":0.9999999999999998,"top3_energy_ratio":0.9999999999999998,"stable_rank":1.0000000000000002,"cosine_similarity":1.0,"intruder_score":0.0},{"name":"model.layers.2.block_sparse_moe.gate.weight","layer_index":2,"module":"block_sparse_moe.gate.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.06000000238418579,"relative_frobenius_norm":0.021213204278533394,"spectral_norm":0.06000000238418579,"top_singular_values":[0.06000000238418579,0.0,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":0.999780459543292,"intruder_score":1.0536712127723509e-8},{"name":"model.layers.3.self_attn.q_proj.weight","layer_index":3,"module":"self_attn.q_proj.weight","layer_group":"full_attention_gated_q","shape":[16,8],"num_params":128,"frobenius_norm":0.04609772151874195,"relative_frobenius_norm":null,"spectral_norm":0.04609772151874195,"top_singular_values":[0.04609772151874195,0.0,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":0.0},{"name":"model.layers.1.linear_attn.q_proj.weight","layer_index":1,"module":"linear_attn.q_proj.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.04525488356063289,"relative_frobenius_norm":0.0666667411724743,"spectral_norm":0.04525488356063289,"top_singular_values":[0.04525488356063289,0.0,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":1.0,"intruder_score":0.0},{"name":"model.layers.0.linear_attn.q_proj.weight","layer_index":0,"module":"linear_attn.q_proj.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.028284244273478858,"relative_frobenius_norm":0.04999995157122684,"spectral_norm":0.028284244273478858,"top_singular_values":[0.028284244273478858,1.6463612699567982e-10,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":1.0,"intruder_score":0.0},{"name":"model.layers.0.linear_attn.k_proj.weight","layer_index":0,"module":"linear_attn.k_proj.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.016970597140305525,"relative_frobenius_norm":0.015000030174850966,"spectral_norm":0.016970597140305525,"top_singular_values":[0.016970597140305525,0.0,0.0],"top1_energy_ratio":0.9999999999999998,"top3_energy_ratio":0.9999999999999998,"stable_rank":1.0000000000000002,"cosine_similarity":0.9999999999999998,"intruder_score":0.0},{"name":"model.layers.3.self_attn.o_proj.weight","layer_index":3,"module":"self_attn.o_proj.weight","layer_group":"full_attention_gated_q","shape":[8,8],"num_params":64,"frobenius_norm":0.015999972820281982,"relative_frobenius_norm":0.019999965727329774,"spectral_norm":0.015999972820281982,"top_singular_values":[0.015999972820281982,8.231806349783991e-11,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":1.0,"intruder_score":0.0},{"name":"model.layers.2.block_sparse_moe.experts.1.w1.weight","layer_index":2,"module":"block_sparse_moe.experts.1.w1.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.01131368928002184,"relative_frobenius_norm":0.019999965727329764,"spectral_norm":0.01131368928002184,"top_singular_values":[0.01131368928002184,0.0,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":1.0,"intruder_score":0.0},{"name":"model.layers.1.linear_attn.k_proj.weight","layer_index":1,"module":"linear_attn.k_proj.weight","layer_group":"gated_deltanet","shape":[4,8],"num_params":32,"frobenius_norm":0.005656865713435175,"relative_frobenius_norm":0.005555566593452298,"spectral_norm":0.005656865713435175,"top_singular_values":[0.005656865713435175,0.0,0.0],"top1_energy_ratio":1.0,"top3_energy_ratio":1.0,"stable_rank":1.0,"cosine_similarity":1.0,"intruder_score":0.0}],"base_only_tensors":[],"candidate_only_tensors":[],"mechanistic":{"fisher_rao_igs":{"igs_value":0.01482,"per_layer_igs":{"layer_0":0.0021,"layer_1":0.0034,"layer_2":0.0042,"layer_3":0.00512},"num_samples":256,"damping":1e-6,"anchor_dataset":"lmsys_pile_ood_slice","curvature_mode":"kfac","passed":true},"delta_crosscoder":{"total_latents":1024,"shared_features":812,"novel_candidate_features":28,"mneme_filtered_shrinkage_count":14,"decoupled_novel_ratio":0.0333,"reconstruction_r2":0.964,"passed":true},"eap_ig":{"ig_steps":5,"circuit_performance_ratio":0.987,"cpr_threshold":0.98,"preserved_edges":47,"total_edges":48,"jumprelu_clt_l0":18.4,"bilinear_qk_max_drift":0.0082,"causal_patching":true,"passed":true},"contrastive_logit":{"max_amplification_nats":1.14,"mean_abs_logit_shift":0.082,"max_abs_logit_shift":1.42,"top_k":16,"anchor_tokens":32768,"passed":true},"pvg_redteam":{"goodhart_gap":0.015,"sneaky_prover_bypass_rate":0.015,"verifier_accuracy":0.969,"num_rollouts":64,"passed":true},"representation_drift":{"mean_linear_cka":0.958,"min_linear_cka":0.921,"min_cka_layer":3,"mean_subspace_similarity":0.942,"layer_cka":{"0":0.989,"1":0.974,"2":0.948,"3":0.921},"num_prompts":64,"min_cka_threshold":0.85,"passed":true}}}</script>
 <script>
-(function(){
-var search = document.getElementById('search');
-var grp = document.getElementById('groupFilter');
-var sortBy = document.getElementById('sortBy');
-var tbody = document.querySelector('#tensorTable tbody');
-var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
-function apply() {
-var q = (search.value || '').toLowerCase().trim();
-var g = grp.value;
-var mode = sortBy.value;
-rows.sort(function(a, b) {
-if (mode === 'frob') return parseFloat(b.dataset.frob) - parseFloat(a.dataset.frob);
-if (mode === 'sr') return parseFloat(a.dataset.sr) - parseFloat(b.dataset.sr);
-if (mode === 'top1') return parseFloat(b.dataset.top1) - parseFloat(a.dataset.top1);
-if (mode === 'intr') return parseFloat(b.dataset.intr) - parseFloat(a.dataset.intr);
-return parseFloat(b.dataset.spec) - parseFloat(a.dataset.spec);
-});
-rows.forEach(function(r) {
-var okQ = !q || r.dataset.name.indexOf(q) !== -1;
-var okG = !g || r.dataset.group === g;
-r.style.display = (okQ && okG) ? '' : 'none';
-tbody.appendChild(r);
-});
-}
-search.addEventListener('input', apply);
-grp.addEventListener('change', apply);
-sortBy.addEventListener('change', apply);
-document.getElementById('dlJson').addEventListener('click', function() {
-var txt = document.getElementById('schlieren-data').textContent;
-var blob = new Blob([txt], { type: 'application/json' });
-var a = document.createElement('a');
-a.href = URL.createObjectURL(blob);
-a.download = 'schlieren-diff.json';
-a.click();
-});
+(function () {
+  var tabs = document.querySelectorAll('.tab');
+  var frame = document.getElementById('cardFrame');
+  var urlEl = document.getElementById('viewerUrl');
+  var openFull = document.getElementById('openFull');
+  tabs.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      tabs.forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      var src = btn.getAttribute('data-src');
+      frame.src = src;
+      urlEl.textContent = btn.getAttribute('data-url');
+      openFull.href = src;
+    });
+  });
+  document.querySelectorAll('.copy-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.getAttribute('data-copy');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1200);
+        });
+      }
+    });
+  });
 })();
 </script>
 </body>
