@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>schlieren LoRA Chain Interference Card</title>
+<style>
+:root { color-scheme: dark; --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #22d3ee; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 24px; }
+.hero { background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }
+.hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.brand { font-size: 22px; font-weight: 700; color: #f8fafc; } .brand span { color: var(--accent); }
+.badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.badge-pass { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }
+.badge-fail { background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; }
+.kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+.panel h2 { margin: 0 0 12px 0; font-size: 15px; }
+.chart-svg { width: 100%; height: auto; display: block; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+button { cursor: pointer; background: #082f49; color: var(--text); border: 1px solid #0284c7; border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+.muted { color: var(--muted); font-size: 13px; }
+.alert-fail { background: rgba(244,63,94,0.14); border: 1px solid rgba(251,113,133,0.45); color: #fecdd3; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="hero">
+<div class="hero-top">
+<div class="brand"><span>schlieren</span> LoRA Chain Interference Card</div>
+<div><span class="badge badge-pass">INTERFERENCE PASS</span></div>
+</div>
+<p class="muted">Rounds: 3 | Shared adapted modules: 2</p>
+</div>
+
+<div class="kpis">
+<div class="kpi"><div class="kpi-label">Drift Efficiency</div><div class="kpi-val">0.6783</div></div>
+<div class="kpi"><div class="kpi-label">Path Tortuosity</div><div class="kpi-val">1.4743</div></div>
+<div class="kpi"><div class="kpi-label">Path Length</div><div class="kpi-val">0.692799</div></div>
+<div class="kpi"><div class="kpi-label">Net Displacement</div><div class="kpi-val">0.469904</div></div>
+<div class="kpi"><div class="kpi-label">Mean Round Cos</div><div class="kpi-val">+0.5303</div></div>
+<div class="kpi"><div class="kpi-label">Min Round Cos</div><div class="kpi-val">+0.3011</div></div>
+</div>
+<div class="panel">
+<h2>Round-to-Round Interference Cosine Heatmap cos(Delta_i, Delta_j)</h2>
+<div class="charts" style="align-items:start"><div><svg viewBox="0 0 300 258" class="chart-svg" style="max-width:460px" role="img" aria-label="Round-to-Round Interference Cosine Heatmap"><rect x="0" y="0" width="300" height="258" fill="#0f172a" rx="8"/><text x="64.0" y="72.0" text-anchor="end" fill="#cbd5e1" font-size="11" class="mono">R1</text><text x="106.0" y="24.0" text-anchor="middle" fill="#cbd5e1" font-size="11" class="mono">R1</text><rect x="72.0" y="34.0" width="66.0" height="66.0" fill="#10b981" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R1, R1) = 1.0000</title></rect><text x="105.0" y="71.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+1.00</text><rect x="140.0" y="34.0" width="66.0" height="66.0" fill="#139670" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R1, R2) = 0.7596</title></rect><text x="173.0" y="71.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+0.76</text><rect x="208.0" y="34.0" width="66.0" height="66.0" fill="#5c2f45" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R1, R3) = -0.2916</title></rect><text x="241.0" y="71.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">-0.29</text><text x="64.0" y="140.0" text-anchor="end" fill="#cbd5e1" font-size="11" class="mono">R2</text><text x="174.0" y="24.0" text-anchor="middle" fill="#cbd5e1" font-size="11" class="mono">R2</text><rect x="72.0" y="102.0" width="66.0" height="66.0" fill="#139670" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R2, R1) = 0.7596</title></rect><text x="105.0" y="139.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+0.76</text><rect x="140.0" y="102.0" width="66.0" height="66.0" fill="#10b981" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R2, R2) = 1.0000</title></rect><text x="173.0" y="139.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+1.00</text><rect x="208.0" y="102.0" width="66.0" height="66.0" fill="#1a5450" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R2, R3) = 0.3011</title></rect><text x="241.0" y="139.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+0.30</text><text x="64.0" y="208.0" text-anchor="end" fill="#cbd5e1" font-size="11" class="mono">R3</text><text x="242.0" y="24.0" text-anchor="middle" fill="#cbd5e1" font-size="11" class="mono">R3</text><rect x="72.0" y="170.0" width="66.0" height="66.0" fill="#5c2f45" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R3, R1) = -0.2916</title></rect><text x="105.0" y="207.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">-0.29</text><rect x="140.0" y="170.0" width="66.0" height="66.0" fill="#1a5450" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R3, R2) = 0.3011</title></rect><text x="173.0" y="207.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+0.30</text><rect x="208.0" y="170.0" width="66.0" height="66.0" fill="#10b981" stroke="#0f172a" stroke-width="2" rx="4"><title>cos(R3, R3) = 1.0000</title></rect><text x="241.0" y="207.0" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="600">+1.00</text><text x="72.0" y="252.0" fill="#94a3b8" font-size="10">rose=-1.0 (undoing)  slate=0.0 (orthogonal)  emerald=+1.0 (constructive)</text></svg></div><div><div class="table-wrap"><table><thead><tr><th>Round</th><th class="num">R1</th><th class="num">R2</th><th class="num">R3</th></tr></thead><tbody><tr><td class="mono">R1</td><td class="num mono" style="background:#10b981;color:#f8fafc">+1.0000</td><td class="num mono" style="background:#139670;color:#f8fafc">+0.7596</td><td class="num mono" style="background:#5c2f45;color:#f8fafc">-0.2916</td></tr><tr><td class="mono">R2</td><td class="num mono" style="background:#139670;color:#f8fafc">+0.7596</td><td class="num mono" style="background:#10b981;color:#f8fafc">+1.0000</td><td class="num mono" style="background:#1a5450;color:#f8fafc">+0.3011</td></tr><tr><td class="mono">R3</td><td class="num mono" style="background:#5c2f45;color:#f8fafc">-0.2916</td><td class="num mono" style="background:#1a5450;color:#f8fafc">+0.3011</td><td class="num mono" style="background:#10b981;color:#f8fafc">+1.0000</td></tr></tbody></table></div></div></div>
+</div>
+<div class="panel"><h2>Per-Layer Cumulative LoRA Frobenius Drift</h2><svg viewBox="0 0 760 220" class="chart-svg" role="img" aria-label="Per-Layer Cumulative LoRA Frobenius Drift"><rect x="0" y="0" width="760" height="220" fill="#0f172a" rx="8"/><line x1="56.0" y1="186.0" x2="742.0" y2="186.0" stroke="#334155" stroke-width="1"/><text x="8" y="29.0" fill="#94a3b8" font-size="10">0.3749</text><text x="8" y="186.0" fill="#94a3b8" font-size="10">0.0000</text><polyline fill="none" stroke="#22d3ee" stroke-width="1.8" points="56.0,125.6 399.0,81.8 742.0,60.5 "><title>Layer 0</title></polyline><polyline fill="none" stroke="#34d399" stroke-width="1.8" points="56.0,105.3 399.0,52.4 742.0,20.0 "><title>Layer 3</title></polyline><text x="56.0" y="210.0" text-anchor="middle" fill="#94a3b8" font-size="10">R1</text><text x="399.0" y="210.0" text-anchor="middle" fill="#94a3b8" font-size="10">R2</text><text x="742.0" y="210.0" text-anchor="middle" fill="#94a3b8" font-size="10">R3</text></svg></div>
+<div class="panel">
+<h2>Round Transitions &amp; Subspace Overlap</h2>
+<div style="margin-bottom:10px"><button id="dlInterJson" type="button">Download Interference JSON</button></div>
+<div class="table-wrap"><table><thead><tr>
+<th>Transition</th><th>Candidate</th><th>cos(Delta_r,Delta_r-1)</th><th>cos(Delta_r,C_r-1)</th><th>Undone</th><th>Out Overlap</th><th>Chance</th><th>||Delta||/||P||</th><th>Sub Overlap</th><th>Angles min/mean/max (deg)</th>
+</tr></thead><tbody><tr><td>R1 -&gt; R2</td><td class="mono">round_2_rft</td><td class="num">+0.7596</td><td class="num">+0.7596</td><td class="num">0.0000</td><td class="num">1.0000</td><td class="num">0.2500</td><td class="num">0.7905</td><td class="num">1.0000</td><td class="num">0.0 / 0.0 / 0.0</td></tr><tr><td>R2 -&gt; R3</td><td class="mono">round_3_rft</td><td class="num">+0.3011</td><td class="num">-0.0319</td><td class="num">0.0238</td><td class="num">1.0000</td><td class="num">0.2500</td><td class="num">0.7455</td><td class="num">1.0000</td><td class="num">0.0 / 0.0 / 0.0</td></tr></tbody></table></div>
+</div>
+</div>
+<script id="schlieren-inter-data" type="application/json">{"schema":"schlieren-interference-v1","adapter_paths":["round_1_rft","round_2_rft","round_3_rft"],"module_count":2,"round_frobenius_norms":[0.2276188592710154,0.17992559830294644,0.2852542552540239],"cumulative_frobenius_norms":[0.2276188592710154,0.3826219488765344,0.4699043447265068],"path_length":0.6927987128279858,"net_displacement":0.4699043447265068,"drift_efficiency":0.6782696561435136,"tortuosity":1.474339874919028,"mean_round_delta_cosine":0.5303476142275381,"min_round_delta_cosine":0.30111995151033544,"pairwise_round_cosine":[[1.0,0.7595752769447407,-0.2916185024032534],[0.7595752769447407,1.0,0.30111995151033544],[-0.2916185024032534,0.30111995151033544,1.0]],"layer_cumulative_frobenius":{"0":[0.13647609236103525,0.23524375762909083,0.2833344935547879],"3":[0.18216646593075383,0.30176137966715166,0.37487552328059454]},"layer_round_frobenius":{"0":[0.13647609236103525,0.1099281770254114,0.17196009364044834],"3":[0.18216646593075383,0.14243951986911166,0.22759551035926892]},"transitions":[{"round_index":2,"parent_adapter":"round_1_rft","candidate_adapter":"round_2_rft","round_delta_cosine":0.7595752769447407,"parent_cosine":0.7595752769447407,"undone_share":0.0,"output_overlap":1.0,"chance_overlap":0.25,"update_to_parent_norm":0.7904687637886684,"round_delta_frobenius_norm":0.17992559830294644,"parent_frobenius_norm":0.2276188592710154,"cumulative_frobenius_norm":0.3826219488765344,"mean_subspace_overlap_ratio":1.0,"min_principal_angle_deg":0.0,"mean_principal_angle_deg":0.0,"max_principal_angle_deg":0.0,"modules":{"base_model.model.model.layers.0.self_attn.q_proj":{"module":"base_model.model.model.layers.0.self_attn.q_proj","layer_index":0,"shape":[8,8],"delta_frobenius_norm":0.1099281770254114,"parent_frobenius_norm":0.13647609236103525,"cumulative_frobenius_norm":0.23524375762909083,"round_delta_cosine":0.8208493887914597,"parent_cosine":0.8208493887914597,"undone_share":0.0,"output_overlap":1.0,"chance_overlap":0.25,"subspace_overlap_ratio":1.0,"min_principal_angle_deg":0.0,"mean_principal_angle_deg":0.0,"max_principal_angle_deg":0.0},"base_model.model.model.layers.3.self_attn.q_proj":{"module":"base_model.model.model.layers.3.self_attn.q_proj","layer_index":3,"shape":[8,8],"delta_frobenius_norm":0.14243951986911166,"parent_frobenius_norm":0.18216646593075383,"cumulative_frobenius_norm":0.30176137966715166,"round_delta_cosine":0.7242700974684307,"parent_cosine":0.7242700974684307,"undone_share":0.0,"output_overlap":1.0,"chance_overlap":0.25,"subspace_overlap_ratio":1.0,"min_principal_angle_deg":0.0,"mean_principal_angle_deg":0.0,"max_principal_angle_deg":0.0}}},{"round_index":3,"parent_adapter":"round_2_rft","candidate_adapter":"round_3_rft","round_delta_cosine":0.30111995151033544,"parent_cosine":-0.031881818224796625,"undone_share":0.02376869476662758,"output_overlap":1.0,"chance_overlap":0.25,"update_to_parent_norm":0.7455250700896686,"round_delta_frobenius_norm":0.2852542552540239,"parent_frobenius_norm":0.3826219488765344,"cumulative_frobenius_norm":0.4699043447265068,"mean_subspace_overlap_ratio":1.0,"min_principal_angle_deg":0.0,"mean_principal_angle_deg":0.0,"max_principal_angle_deg":0.0,"modules":{"base_model.model.model.layers.0.self_attn.q_proj":{"module":"base_model.model.model.layers.0.self_attn.q_proj","layer_index":0,"shape":[8,8],"delta_frobenius_norm":0.17196009364044834,"parent_frobenius_norm":0.23524375762909083,"cumulative_frobenius_norm":0.2833344935547879,"round_delta_cosine":0.24431624304693575,"parent_cosine":-0.057245654188149094,"undone_share":0.04184582049664349,"output_overlap":1.0,"chance_overlap":0.25,"subspace_overlap_ratio":1.0,"min_principal_angle_deg":0.0,"mean_principal_angle_deg":0.0,"max_principal_angle_deg":0.0},"base_model.model.model.layers.3.self_attn.q_proj":{"module":"base_model.model.model.layers.3.self_attn.q_proj","layer_index":3,"shape":[8,8],"delta_frobenius_norm":0.22759551035926892,"parent_frobenius_norm":0.30176137966715166,"cumulative_frobenius_norm":0.37487552328059454,"round_delta_cosine":0.33426711794430053,"parent_cosine":-0.016948197394108508,"undone_share":0.012782727994670716,"output_overlap":1.0,"chance_overlap":0.25,"subspace_overlap_ratio":1.0,"min_principal_angle_deg":0.0,"mean_principal_angle_deg":0.0,"max_principal_angle_deg":0.0}}}],"passed":true,"violations":[]}</script>
+<script>
+(function(){
+document.getElementById('dlInterJson').addEventListener('click', function() {
+var txt = document.getElementById('schlieren-inter-data').textContent;
+var blob = new Blob([txt], { type: 'application/json' });
+var a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = 'schlieren-interference.json';
+a.click();
+});
+})();
+</script>
+</body>
+</html>

@@ -247,3 +247,167 @@ def test_interference_and_durer_mech_eval_v1_roundtrip(tmp_path: Path) -> None:
     tampered["igs_value"] = 0.001
     with pytest.raises(ValueError):
         schlieren.verify_durer_mech_eval_attestation(tampered, expected_pubkey_hex=pk_hex)
+
+
+def test_python_cli_v050_parity(tmp_path: Path) -> None:
+    from schlieren.cli import main as cli_main
+
+    def _write_lora(path: Path, b0: float) -> None:
+        path.mkdir()
+        (path / "adapter_config.json").write_text(
+            json.dumps(
+                {
+                    "r": 2,
+                    "lora_alpha": 2.0,
+                    "use_rslora": False,
+                    "base_model_name_or_path": "Qwen/Qwen3-0.6B",
+                }
+            ),
+            encoding="utf-8",
+        )
+        a = [0.0] * (2 * 6)
+        a[0] = 1.0
+        b = [0.0] * (8 * 2)
+        b[0] = b0
+        _write_f32_safetensors(
+            path / "adapter_model.safetensors",
+            {
+                "base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight": ([2, 6], a),
+                "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight": ([8, 2], b),
+            },
+        )
+
+    r1 = tmp_path / "r1"
+    r2 = tmp_path / "r2"
+    r3 = tmp_path / "r3"
+    _write_lora(r1, 1.0)
+    _write_lora(r2, 2.0)
+    _write_lora(r3, 1.0)
+    inter_json = tmp_path / "inter.json"
+    inter_html = tmp_path / "inter.html"
+    assert (
+        cli_main(
+            [
+                "interference",
+                "--adapters",
+                str(r1),
+                str(r2),
+                str(r3),
+                "--json",
+                str(inter_json),
+                "--html",
+                str(inter_html),
+            ]
+        )
+        == 0
+    )
+    assert inter_json.is_file()
+    assert "LoRA Chain Interference Card" in inter_html.read_text(encoding="utf-8")
+    assert (
+        cli_main(
+            [
+                "interference",
+                "--adapters",
+                str(r1),
+                str(r2),
+                str(r3),
+                "--min-round-cosine",
+                "0.0",
+            ]
+        )
+        == 2
+    )
+
+    base = tmp_path / "base"
+    step1 = tmp_path / "step1"
+    step2 = tmp_path / "step2"
+    for d, val in ((base, 0.0), (step1, 0.2), (step2, 0.4)):
+        d.mkdir()
+        w = [0.0] * 16
+        w[0] = val
+        _write_f32_safetensors(
+            d / "model.safetensors", {"model.layers.0.self_attn.q_proj.weight": ([4, 4], w)}
+        )
+
+    drift_json = tmp_path / "drift.json"
+    drift_json.write_text(
+        json.dumps(
+            {
+                "tv_cap": 0.068,
+                "cumulative_tv_cap": 0.205,
+                "steps": [
+                    {"measured_tv": 0.0227, "anchor_kl": 0.070, "round_tv": 0.0227},
+                    {"measured_tv": 0.0525, "anchor_kl": 0.253, "round_tv": 0.035},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    traj_json = tmp_path / "traj.json"
+    traj_html = tmp_path / "traj.html"
+    assert (
+        cli_main(
+            [
+                "trajectory",
+                str(base),
+                str(step1),
+                str(step2),
+                "--drift-metrics",
+                str(drift_json),
+                "--interference",
+                str(inter_json),
+                "--json",
+                str(traj_json),
+                "--html",
+                str(traj_html),
+            ]
+        )
+        == 0
+    )
+    thtml = traj_html.read_text(encoding="utf-8")
+    assert "Measured Mean TV vs. Pinsker KL Upper Bound" in thtml
+    assert "Round-to-Round Interference Cosine Heatmap" in thtml
+
+    diff_json = tmp_path / "diff.json"
+    assert cli_main(["diff", str(base), str(step1), "--json", str(diff_json)]) == 0
+    sk_hex, pk_hex = schlieren.generate_keypair()
+    key_path = tmp_path / "mech.sk"
+    key_path.write_text(sk_hex + "\n", encoding="utf-8")
+    durer_att = tmp_path / "durer_mech.json"
+    assert (
+        cli_main(
+            [
+                "attest",
+                "--report",
+                str(diff_json),
+                "--key",
+                str(key_path),
+                "--out",
+                str(durer_att),
+                "--format",
+                "durer-mech-v1",
+                "--witness-id",
+                "py_cli_v05",
+            ]
+        )
+        == 0
+    )
+    assert cli_main(["verify", "--attestation", str(durer_att), "--pubkey-hex", pk_hex]) == 0
+    assert (
+        cli_main(
+            [
+                "verify",
+                "--report",
+                str(diff_json),
+                "--attestation",
+                str(durer_att),
+                "--pubkey-hex",
+                pk_hex,
+            ]
+        )
+        == 0
+    )
+    bad_report = tmp_path / "bad.json"
+    bad_report.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        cli_main(["verify", "--report", str(bad_report), "--attestation", str(durer_att)])

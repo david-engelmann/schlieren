@@ -1,9 +1,10 @@
-"""Zero-download demo generating a rich synthetic checkpoint diff + HTML5 Model Diff Card."""
+"""Zero-download demo generating synthetic Model Diff, Trajectory, and LoRA Interference cards."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import struct
 import tempfile
 from pathlib import Path
@@ -22,20 +23,83 @@ def _write_f32_safetensors(path: Path, tensors: dict[str, tuple[list[int], list[
     path.write_bytes(struct.pack("<Q", len(hb)) + hb + bytes(payload))
 
 
+def _strip_prefix(val: str | None, prefix: str) -> str | None:
+    if val is None:
+        return None
+    if val.startswith(prefix):
+        return val[len(prefix) :]
+    return val
+
+
+def _write_lora_round(
+    path: Path,
+    *,
+    b0_scale: tuple[float, float],
+    b3_scale: tuple[float, float],
+    a0_angle: float,
+    a3_angle: float,
+) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "r": 2,
+        "lora_alpha": 4.0,
+        "use_rslora": False,
+        "base_model_name_or_path": "Qwen/Qwen3-0.6B",
+    }
+    (path / "adapter_config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+    def _make_pair(
+        m: int, n: int, s0: float, s1: float, angle: float
+    ) -> tuple[list[float], list[float]]:
+        a = [0.0] * (2 * n)
+        c, s = math.cos(angle), math.sin(angle)
+        a[0] = c
+        a[1] = s
+        a[n + 2] = 0.8 * c
+        a[n + 3] = 0.8 * s
+        a[n + 1] = -0.6 * s
+        b = [0.0] * (m * 2)
+        b[0] = s0
+        b[2 + 1] = s1
+        b[4] = 0.35 * s0
+        b[6 + 1] = -0.25 * s1
+        return a, b
+
+    a0, b0 = _make_pair(8, 8, b0_scale[0], b0_scale[1], a0_angle)
+    a3, b3 = _make_pair(8, 8, b3_scale[0], b3_scale[1], a3_angle)
+    _write_f32_safetensors(
+        path / "adapter_model.safetensors",
+        {
+            "base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight": ([2, 8], a0),
+            "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight": ([8, 2], b0),
+            "base_model.model.model.layers.3.self_attn.q_proj.lora_A.weight": ([2, 8], a3),
+            "base_model.model.model.layers.3.self_attn.q_proj.lora_B.weight": ([8, 2], b3),
+        },
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="demo_card.html")
     parser.add_argument("--trajectory-out", default="trajectory_demo.html")
+    parser.add_argument("--interference-out", default="interference_demo.html")
     args = parser.parse_args(argv)
 
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
+        prefix = str(root) + "/"
+        raw_prefix = str(Path(tmp)) + "/"
+
+        def clean_path(p: str | None) -> str | None:
+            p2 = _strip_prefix(p, prefix)
+            return _strip_prefix(p2, raw_prefix)
+
         base_dir = root / "base_qwen3_8_hybrid"
-        mid_dir = root / "step_1_sft"
-        cand_dir = root / "post_train_candidate"
-        base_dir.mkdir()
-        mid_dir.mkdir()
-        cand_dir.mkdir()
+        step1_dir = root / "step_1_drift_x32"
+        step2_dir = root / "step_2_drift_x64"
+        cand_dir = root / "step_3_hot_rft"
+        for d in (base_dir, step1_dir, step2_dir, cand_dir):
+            d.mkdir()
 
         cfg = {
             "model_type": "qwen3_8_hybrid",
@@ -51,9 +115,8 @@ def main(argv: list[str] | None = None) -> None:
                 "full_attention",
             ],
         }
-        (base_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        (mid_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        (cand_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        for d in (base_dir, step1_dir, step2_dir, cand_dir):
+            (d / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
         base_tensors: dict[str, tuple[list[int], list[float]]] = {
             "model.layers.0.linear_attn.q_proj.weight": ([4, 8], [0.10] * 32),
@@ -66,19 +129,35 @@ def main(argv: list[str] | None = None) -> None:
             "model.layers.3.self_attn.q_proj.weight": ([16, 8], [0.0] * 128),
             "model.layers.3.self_attn.o_proj.weight": ([8, 8], [0.1] * 64),
         }
-        q3_mid = [0.0] * 128
-        q3_mid[0] = 0.022
-        q3_mid[32] = 0.011
-        mid_tensors: dict[str, tuple[list[int], list[float]]] = {
+        q3_s1 = [0.0] * 128
+        q3_s1[0] = 0.018
+        q3_s1[32] = 0.008
+        step1_tensors: dict[str, tuple[list[int], list[float]]] = {
             "model.layers.0.linear_attn.q_proj.weight": ([4, 8], [0.102] * 32),
             "model.layers.0.linear_attn.k_proj.weight": ([4, 8], [0.199] * 32),
-            "model.layers.1.linear_attn.q_proj.weight": ([4, 8], [0.124] * 32),
+            "model.layers.1.linear_attn.q_proj.weight": ([4, 8], [0.123] * 32),
             "model.layers.1.linear_attn.k_proj.weight": ([4, 8], [0.180] * 32),
             "model.layers.2.block_sparse_moe.gate.weight": ([4, 8], [0.5] * 32),
-            "model.layers.2.block_sparse_moe.experts.0.w1.weight": ([4, 8], [0.112] * 32),
+            "model.layers.2.block_sparse_moe.experts.0.w1.weight": ([4, 8], [0.110] * 32),
             "model.layers.2.block_sparse_moe.experts.1.w1.weight": ([4, 8], [0.101] * 32),
-            "model.layers.3.self_attn.q_proj.weight": ([16, 8], q3_mid),
+            "model.layers.3.self_attn.q_proj.weight": ([16, 8], q3_s1),
             "model.layers.3.self_attn.o_proj.weight": ([8, 8], [0.101] * 64),
+        }
+        q3_s2 = [0.0] * 128
+        q3_s2[0] = 0.031
+        q3_s2[32] = 0.014
+        router_s2 = [0.5] * 32
+        router_s2[0] = 0.47
+        step2_tensors: dict[str, tuple[list[int], list[float]]] = {
+            "model.layers.0.linear_attn.q_proj.weight": ([4, 8], [0.104] * 32),
+            "model.layers.0.linear_attn.k_proj.weight": ([4, 8], [0.198] * 32),
+            "model.layers.1.linear_attn.q_proj.weight": ([4, 8], [0.126] * 32),
+            "model.layers.1.linear_attn.k_proj.weight": ([4, 8], [0.1795] * 32),
+            "model.layers.2.block_sparse_moe.gate.weight": ([4, 8], router_s2),
+            "model.layers.2.block_sparse_moe.experts.0.w1.weight": ([4, 8], [0.118] * 32),
+            "model.layers.2.block_sparse_moe.experts.1.w1.weight": ([4, 8], [0.1015] * 32),
+            "model.layers.3.self_attn.q_proj.weight": ([16, 8], q3_s2),
+            "model.layers.3.self_attn.o_proj.weight": ([8, 8], [0.1016] * 64),
         }
         q3_cand = [0.0] * 128
         q3_cand[0] = 0.042
@@ -97,10 +176,10 @@ def main(argv: list[str] | None = None) -> None:
             "model.layers.3.self_attn.o_proj.weight": ([8, 8], [0.102] * 64),
         }
 
-        _write_f32_st = _write_f32_safetensors
-        _write_f32_st(base_dir / "model.safetensors", base_tensors)
-        _write_f32_st(mid_dir / "model.safetensors", mid_tensors)
-        _write_f32_st(cand_dir / "model.safetensors", cand_tensors)
+        _write_f32_safetensors(base_dir / "model.safetensors", base_tensors)
+        _write_f32_safetensors(step1_dir / "model.safetensors", step1_tensors)
+        _write_f32_safetensors(step2_dir / "model.safetensors", step2_tensors)
+        _write_f32_safetensors(cand_dir / "model.safetensors", cand_tensors)
 
         report = schlieren.diff_checkpoints(base_dir, cand_dir, max_spectral_norm=0.25)
         mech = {
@@ -165,6 +244,9 @@ def main(argv: list[str] | None = None) -> None:
             },
         }
         merged = schlieren.merge_mechanistic_audit(report, mech)
+        merged["base_path"] = clean_path(merged.get("base_path"))
+        merged["candidate_path"] = clean_path(merged.get("candidate_path"))
+
         sk_hex, _ = schlieren.generate_keypair()
         att = schlieren.sign_attestation(
             json.dumps(merged), sk_hex, witness_id="schlieren_mecheval_demo"
@@ -173,15 +255,71 @@ def main(argv: list[str] | None = None) -> None:
         out_html.parent.mkdir(parents=True, exist_ok=True)
         out_html.write_text(schlieren.render_html_card(merged, attestation=att), encoding="utf-8")
 
-        traj = schlieren.analyze_trajectory([base_dir, mid_dir, cand_dir], max_spectral_norm=0.25)
+        # Synthetic 3-round PEFT LoRA chain modeling compounding RFT updates.
+        r1_dir = root / "round_1_rft"
+        r2_dir = root / "round_2_rft"
+        r3_dir = root / "round_3_rft"
+        _write_lora_round(
+            r1_dir,
+            b0_scale=(0.06, 0.03),
+            b3_scale=(0.08, 0.04),
+            a0_angle=0.10,
+            a3_angle=0.20,
+        )
+        _write_lora_round(
+            r2_dir,
+            b0_scale=(0.10, 0.06),
+            b3_scale=(0.13, 0.07),
+            a0_angle=0.35,
+            a3_angle=0.52,
+        )
+        _write_lora_round(
+            r3_dir,
+            b0_scale=(0.09, 0.11),
+            b3_scale=(0.12, 0.14),
+            a0_angle=0.88,
+            a3_angle=1.05,
+        )
+        inter = schlieren.analyze_lora_interference([r1_dir, r2_dir, r3_dir])
+        inter["adapter_paths"] = [clean_path(p) or p for p in inter["adapter_paths"]]
+        for trans in inter["transitions"]:
+            trans["parent_adapter"] = clean_path(trans["parent_adapter"]) or trans["parent_adapter"]
+            trans["candidate_adapter"] = (
+                clean_path(trans["candidate_adapter"]) or trans["candidate_adapter"]
+            )
+        out_inter = Path(args.interference_out)
+        out_inter.parent.mkdir(parents=True, exist_ok=True)
+        out_inter.write_text(schlieren.render_html_interference_card(inter), encoding="utf-8")
+
+        traj = schlieren.analyze_trajectory(
+            [base_dir, step1_dir, step2_dir, cand_dir], max_spectral_norm=0.25
+        )
+        traj["base_path"] = clean_path(traj["base_path"]) or traj["base_path"]
+        traj["checkpoint_paths"] = [clean_path(p) or p for p in traj["checkpoint_paths"]]
+        drift_samples = [
+            (0.0227, 0.070, 0.0227),
+            (0.0349, 0.137, 0.0240),
+            (0.0525, 0.253, 0.0350),
+        ]
+        for step, (tv, kl, rtv) in zip(traj["steps"], drift_samples, strict=True):
+            step["checkpoint_path"] = clean_path(step["checkpoint_path"]) or step["checkpoint_path"]
+            step["measured_tv"] = tv
+            step["anchor_kl"] = kl
+            step["round_tv"] = rtv
+        traj["tv_cap"] = 0.068
+        traj["cumulative_tv_cap"] = 0.205
+        traj["round_interference_matrix"] = inter["pairwise_round_cosine"]
+        traj["round_interference_labels"] = ["R1", "R2", "R3"]
+
         out_traj = Path(args.trajectory_out)
         out_traj.parent.mkdir(parents=True, exist_ok=True)
         out_traj.write_text(schlieren.render_html_trajectory_card(traj), encoding="utf-8")
 
         max_spec = merged["summary"]["max_spectral_norm"]
         print(
-            f"Wrote {out_html.resolve()} and {out_traj.resolve()} "
-            f"(max_spectral_norm={max_spec:.6f}, tortuosity={traj['tortuosity']:.4f})"
+            f"Wrote {out_html.resolve()}, {out_traj.resolve()}, and {out_inter.resolve()} "
+            f"(max_spectral_norm={max_spec:.6f}, tortuosity={traj['tortuosity']:.4f}, "
+            f"drift_efficiency={inter['drift_efficiency']:.4f})"
         )
 
 

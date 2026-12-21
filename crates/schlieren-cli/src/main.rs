@@ -171,7 +171,7 @@ enum Commands {
         /// Output HTML5 Model Diff Card path.
         #[arg(long)]
         html: PathBuf,
-        /// Optional `schlieren-mecheval-v1` attestation JSON to display in the header badge.
+        /// Optional `schlieren-mecheval-v1` or `durer-mech-eval-v1` attestation JSON to display in the header badge.
         #[arg(long)]
         attestation: Option<PathBuf>,
         /// Optional GPU mechanistic audit JSON to attach before rendering.
@@ -507,7 +507,31 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 attach_mechanistic_audit(&mut report, mech);
             }
             let att: Option<MechEvalAttestation> = match attestation {
-                Some(p) => Some(serde_json::from_slice(&fs::read(p)?)?),
+                Some(p) => {
+                    let bytes = fs::read(p)?;
+                    let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+                    let schema = val
+                        .get("schema")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if schema == DURER_MECH_EVAL_SCHEMA {
+                        let datt: DurerMechEvalAttestation = serde_json::from_slice(&bytes)?;
+                        Some(MechEvalAttestation {
+                            schema: datt.schema,
+                            witness_id: datt.verifier_id,
+                            role: "MechEval".to_string(),
+                            target_model: datt.base_model_id,
+                            report_schema: report.schema.clone(),
+                            report_blake3_hex: datt.artifact_digest_hex,
+                            gate_passed: datt.overall_pass,
+                            artifact_digests: BTreeMap::new(),
+                            pubkey_hex: datt.verifier_pubkey_hex,
+                            signature_hex: datt.signature_hex,
+                        })
+                    } else {
+                        Some(serde_json::from_slice(&bytes)?)
+                    }
+                }
                 None => None,
             };
             let out = write_html_diff_card(&report, att.as_ref(), &html)?;

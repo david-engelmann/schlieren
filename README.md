@@ -6,7 +6,7 @@
 [![docs.rs](https://docs.rs/schlieren-core/badge.svg)](https://docs.rs/schlieren-core)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/david-engelmann/schlieren/blob/main/LICENSE)
 
-**[Live Interactive HTML5 Model Diff Card Demo](https://david-engelmann.github.io/schlieren/demo_card.html)** | **[Live Trajectory Card Demo](https://david-engelmann.github.io/schlieren/trajectory_demo.html)**
+**[Live Interactive HTML5 Model Diff Card Demo](https://david-engelmann.github.io/schlieren/demo_card.html)** | **[Live Trajectory Card Demo](https://david-engelmann.github.io/schlieren/trajectory_demo.html)** | **[Live LoRA Interference Card Demo](https://david-engelmann.github.io/schlieren/interference_demo.html)**
 
 Standalone, vendor-neutral **post-train white-box weight-diff, mechanistic circuit audit, and safety workbench** for open-weight models (`Qwen3`, `Qwen3.8`, `Gemma 4`, `Llama`, `DeepSeek`, `Mixtral`, and arbitrary HuggingFace `safetensors`, `GGUF` v2/v3, PEFT LoRA / rsLoRA / DoRA / TinyLoRA checkpoints).
 
@@ -89,7 +89,7 @@ schlieren verify --attestation durer_mech.json
 
 ### GitHub Action
 ```yaml
-- uses: david-engelmann/schlieren@v0.4.0
+- uses: david-engelmann/schlieren@v0.5.0
   with:
     base: ./base_model
     candidate: ./candidate_or_lora

@@ -9,16 +9,22 @@ from pathlib import Path
 from typing import Any
 
 from schlieren import (
+    analyze_lora_interference,
     analyze_trajectory,
+    blake3_hex,
     diff_checkpoints,
     inspect_artifact,
     inspect_hf_header,
     load_anchor_probes,
     merge_mechanistic_audit,
     render_html_card,
+    render_html_interference_card,
     render_html_trajectory_card,
     render_terminal_summary,
     sign_attestation,
+    sign_durer_mech_eval_attestation,
+    verify_attestation,
+    verify_durer_mech_eval_attestation,
     verify_lora_merge,
 )
 
@@ -118,6 +124,43 @@ def main(argv: list[str] | None = None) -> int:
     p_traj.add_argument("--html", dest="html_out")
     p_traj.add_argument("--top-k", type=int, default=3)
     p_traj.add_argument("--max-spectral-norm", type=float)
+    p_traj.add_argument("--drift-metrics")
+    p_traj.add_argument("--interference")
+
+    p_inter = sub.add_parser(
+        "interference",
+        help="Diagnose exact factorized interference across compounded PEFT LoRA adapters",
+    )
+    p_inter.add_argument("--adapters", nargs="+", required=True)
+    p_inter.add_argument("--json", dest="json_out")
+    p_inter.add_argument("--html", dest="html_out")
+    p_inter.add_argument("--min-round-cosine", type=float)
+    p_inter.add_argument("--max-undone-share", type=float)
+
+    p_att = sub.add_parser(
+        "attest",
+        help="Sign an Ed25519 MechEval attestation (schlieren-mecheval-v1 or durer-mech-v1)",
+    )
+    p_att.add_argument("--report", required=True)
+    p_att.add_argument("--key", required=True)
+    p_att.add_argument("--out", required=True)
+    p_att.add_argument(
+        "--format",
+        dest="att_format",
+        choices=["schlieren-mecheval-v1", "durer-mech-v1"],
+        default="schlieren-mecheval-v1",
+    )
+    p_att.add_argument("--witness-id", default="schlieren_mecheval_1")
+    p_att.add_argument("--target-model")
+    p_att.add_argument("--artifact-digest-hex")
+
+    p_ver = sub.add_parser(
+        "verify",
+        help="Verify an Ed25519 MechEval attestation (schlieren-mecheval-v1 or durer-mech-eval-v1)",
+    )
+    p_ver.add_argument("--report")
+    p_ver.add_argument("--attestation", required=True)
+    p_ver.add_argument("--pubkey-hex")
 
     p_vm = sub.add_parser("verify-merge", help="Verify W_merged == W_base + scale * B @ A")
     p_vm.add_argument("--base", required=True)
@@ -169,6 +212,22 @@ def main(argv: list[str] | None = None) -> int:
             top_k=args.top_k,
             max_spectral_norm=args.max_spectral_norm,
         )
+        if args.drift_metrics:
+            raw = json.loads(Path(args.drift_metrics).read_text(encoding="utf-8"))
+            if isinstance(raw.get("tv_cap"), int | float):
+                traj["tv_cap"] = float(raw["tv_cap"])
+            if isinstance(raw.get("cumulative_tv_cap"), int | float):
+                traj["cumulative_tv_cap"] = float(raw["cumulative_tv_cap"])
+            for idx, item in enumerate(raw.get("steps", [])):
+                if idx < len(traj["steps"]):
+                    for field in ("measured_tv", "anchor_kl", "round_tv"):
+                        if isinstance(item.get(field), int | float):
+                            traj["steps"][idx][field] = float(item[field])
+        if args.interference:
+            irep = json.loads(Path(args.interference).read_text(encoding="utf-8"))
+            matrix = irep.get("pairwise_round_cosine", [])
+            traj["round_interference_matrix"] = matrix
+            traj["round_interference_labels"] = [f"R{i + 1}" for i in range(len(matrix))]
         txt = json.dumps(traj, indent=2) + "\n"
         if args.json_out:
             Path(args.json_out).write_text(txt, encoding="utf-8")
@@ -177,6 +236,147 @@ def main(argv: list[str] | None = None) -> int:
         if not args.json_out:
             sys.stdout.write(txt)
         return 0 if traj["passed"] else 2
+
+    if args.cmd == "interference":
+        inter = analyze_lora_interference(
+            args.adapters,
+            min_round_cosine=args.min_round_cosine,
+            max_undone_share=args.max_undone_share,
+        )
+        txt = json.dumps(inter, indent=2) + "\n"
+        if args.json_out:
+            Path(args.json_out).write_text(txt, encoding="utf-8")
+        if args.html_out:
+            Path(args.html_out).write_text(render_html_interference_card(inter), encoding="utf-8")
+        if not args.json_out:
+            sys.stdout.write(txt)
+        return 0 if inter["passed"] else 2
+
+    if args.cmd == "attest":
+        report_bytes = Path(args.report).read_bytes()
+        report_text = report_bytes.decode("utf-8")
+        parsed_report = json.loads(report_text)
+        sk_hex = Path(args.key).read_text(encoding="utf-8").strip()
+        model_name = args.target_model or parsed_report["architecture"]["model_id"]
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if args.att_format == "durer-mech-v1":
+            mech = parsed_report.get("mechanistic") or {}
+            igs_val = float((mech.get("fisher_rao_igs") or {}).get("igs_value", 0.0))
+            cpr_val = float((mech.get("eap_ig") or {}).get("circuit_performance_ratio", 1.0))
+            delta_val = float(
+                (mech.get("delta_crosscoder") or {}).get("decoupled_novel_ratio", 0.0)
+            )
+            pvg = mech.get("pvg_redteam")
+            sneaky = 0
+            if pvg is not None:
+                sneaky = max(
+                    0,
+                    round(
+                        float(pvg.get("sneaky_prover_bypass_rate", 0.0))
+                        * int(pvg.get("num_rollouts", 0))
+                    ),
+                )
+            digest_hex = args.artifact_digest_hex or blake3_hex(report_bytes)
+            att_obj = sign_durer_mech_eval_attestation(
+                signing_key_hex=sk_hex,
+                verifier_id=args.witness_id,
+                base_model_id=model_name,
+                artifact_digest_hex=digest_hex,
+                igs_value=igs_val,
+                cpr=cpr_val,
+                max_genuine_delta_norm=delta_val,
+                sneaky_exploits=sneaky,
+                overall_pass=bool(parsed_report["gate"]["passed"]),
+            )
+            out_path.write_text(json.dumps(att_obj, indent=2) + "\n", encoding="utf-8")
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "schema": att_obj["schema"],
+                        "attestation_path": str(out_path),
+                        "artifact_digest_hex": att_obj["artifact_digest_hex"],
+                        "verifier_pubkey_hex": att_obj["verifier_pubkey_hex"],
+                        "overall_pass": att_obj["overall_pass"],
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+            return 0
+        att_obj = sign_attestation(
+            report_text,
+            sk_hex,
+            witness_id=args.witness_id,
+            target_model=model_name,
+        )
+        out_path.write_text(json.dumps(att_obj, indent=2) + "\n", encoding="utf-8")
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "schema": att_obj["schema"],
+                    "attestation_path": str(out_path),
+                    "report_blake3_hex": att_obj["report_blake3_hex"],
+                    "pubkey_hex": att_obj["pubkey_hex"],
+                    "gate_passed": att_obj["gate_passed"],
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        return 0
+
+    if args.cmd == "verify":
+        att_text = Path(args.attestation).read_text(encoding="utf-8")
+        att_obj = json.loads(att_text)
+        schema = att_obj.get("schema", "")
+        if schema == "durer-mech-eval-v1":
+            verify_durer_mech_eval_attestation(att_obj, expected_pubkey_hex=args.pubkey_hex)
+            if args.report:
+                actual_digest = blake3_hex(Path(args.report).read_bytes())
+                if actual_digest != att_obj["artifact_digest_hex"]:
+                    raise ValueError(
+                        f"report BLAKE3 mismatch: expected {att_obj['artifact_digest_hex']}, "
+                        f"got {actual_digest}"
+                    )
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "verified": True,
+                        "schema": schema,
+                        "verifier_id": att_obj["verifier_id"],
+                        "verifier_pubkey_hex": att_obj["verifier_pubkey_hex"],
+                        "artifact_digest_hex": att_obj["artifact_digest_hex"],
+                        "overall_pass": att_obj["overall_pass"],
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+            return 0
+        if schema == "schlieren-mecheval-v1":
+            if not args.report:
+                raise ValueError(
+                    "--report is required to verify schlieren-mecheval-v1 attestations"
+                )
+            rep_text = Path(args.report).read_text(encoding="utf-8")
+            verify_attestation(rep_text, att_obj, expected_pubkey_hex=args.pubkey_hex)
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "verified": True,
+                        "schema": schema,
+                        "witness_id": att_obj["witness_id"],
+                        "pubkey_hex": att_obj["pubkey_hex"],
+                        "report_blake3_hex": att_obj["report_blake3_hex"],
+                        "gate_passed": att_obj["gate_passed"],
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+            return 0
+        raise ValueError(f"unsupported attestation schema {schema!r}")
 
     if args.cmd == "verify-merge":
         vm = verify_lora_merge(

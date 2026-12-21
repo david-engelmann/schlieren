@@ -380,6 +380,29 @@ fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
             .unwrap()
             .success()
     );
+    // Render HTML diff card with durer-mech-eval-v1 attestation badge.
+    let badged_html = dir.path().join("badged_durer.html");
+    let rep_out = Command::new(bin)
+        .args([
+            "report",
+            diff_json.to_str().unwrap(),
+            "--html",
+            badged_html.to_str().unwrap(),
+            "--attestation",
+            durer_att_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&rep_out.stderr)
+    );
+    let badged_str = fs::read_to_string(&badged_html).unwrap();
+    assert!(badged_str.is_ascii());
+    assert!(badged_str.contains("schlieren-v0.5"));
+    assert!(badged_str.contains("ATTESTED:"));
+    assert!(!badged_str.contains("</thead>\n\\"));
     // Tampering report fails bound verify.
     fs::write(&diff_json, b"{}").unwrap();
     assert!(

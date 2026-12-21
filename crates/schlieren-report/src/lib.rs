@@ -787,7 +787,7 @@ th:hover {{ color: #e2e8f0; }}\n\
           <th>Tensor</th><th>Layer</th><th>Group</th><th>Shape</th>\n\
           <th>||dW||_F</th><th>Rel ||dW||_F</th><th>||dW||_2</th>\n\
           <th>Top-1</th><th>Top-3</th><th>Stable Rank</th><th>Intruder</th><th>Singular Values</th><th>Cosine</th>\n\
-        </tr></thead>\n\\
+        </tr></thead>\n\
         <tbody>{tensor_rows}</tbody>\n\
       </table>\n\
     </div>\n\
@@ -1985,6 +1985,7 @@ mod tests {
         assert!(html.contains("DoRA Direction"));
         assert!(html.contains("Linear CKA Drift"));
         assert!(html.contains("Max Intruder Score"));
+        assert!(!html.contains("</thead>\n\\"));
 
         let summary_txt = render_terminal_summary(&rep);
         assert!(summary_txt.is_ascii());
