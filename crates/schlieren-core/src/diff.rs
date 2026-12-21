@@ -702,7 +702,7 @@ fn split_interleaved_gated_q_delta(
     (q_svd, g_svd)
 }
 
-fn strip_lora_weight_suffix(key: &str) -> Option<(String, &str)> {
+pub(crate) fn strip_lora_weight_suffix(key: &str) -> Option<(String, &str)> {
     for pattern in [".lora_A.weight", ".lora_A.default.weight"] {
         if let Some(prefix) = key.strip_suffix(pattern) {
             return Some((prefix.to_string(), "A"));

@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use schlieren_core::{DiffReport, MechEvalAttestation, SchlierenError, TrajectoryReport};
+use schlieren_core::{
+    DiffReport, InterferenceReport, MechEvalAttestation, SchlierenError, TrajectoryReport,
+};
 
 /// Serialize a `DiffReport` to pretty canonical JSON with trailing newline.
 pub fn render_json_report(report: &DiffReport) -> Result<String, SchlierenError> {
@@ -17,6 +19,13 @@ pub fn render_json_report(report: &DiffReport) -> Result<String, SchlierenError>
 
 /// Serialize a `TrajectoryReport` to pretty canonical JSON with trailing newline.
 pub fn render_json_trajectory(report: &TrajectoryReport) -> Result<String, SchlierenError> {
+    let mut s = serde_json::to_string_pretty(report)?;
+    s.push('\n');
+    Ok(s)
+}
+
+/// Serialize an `InterferenceReport` to pretty canonical JSON with trailing newline.
+pub fn render_json_interference(report: &InterferenceReport) -> Result<String, SchlierenError> {
     let mut s = serde_json::to_string_pretty(report)?;
     s.push('\n');
     Ok(s)
@@ -1071,6 +1080,376 @@ fn render_trajectory_layers_svg(report: &TrajectoryReport) -> String {
     )
 }
 
+fn cosine_heatmap_color(val: f64) -> String {
+    let c = val.clamp(-1.0, 1.0);
+    // Diverging scale: -1.0 -> #f43f5e (244,63,94), 0.0 -> #1e293b (30,41,59), +1.0 -> #10b981 (16,185,129)
+    let (r, g, b) = if c >= 0.0 {
+        let t = c;
+        (
+            (30.0 + (16.0 - 30.0) * t).round() as u8,
+            (41.0 + (185.0 - 41.0) * t).round() as u8,
+            (59.0 + (129.0 - 59.0) * t).round() as u8,
+        )
+    } else {
+        let t = -c;
+        (
+            (30.0 + (244.0 - 30.0) * t).round() as u8,
+            (41.0 + (63.0 - 41.0) * t).round() as u8,
+            (59.0 + (94.0 - 59.0) * t).round() as u8,
+        )
+    };
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn render_tv_vs_pinsker_panel(report: &TrajectoryReport) -> String {
+    let has_any = report
+        .steps
+        .iter()
+        .any(|s| s.measured_tv.is_some() || s.anchor_kl.is_some());
+    if !has_any {
+        return String::new();
+    }
+
+    let width = 760.0_f64;
+    let height = 250.0_f64;
+    let pad_l = 58.0_f64;
+    let pad_r = 24.0_f64;
+    let pad_t = 28.0_f64;
+    let pad_b = 36.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+
+    let mut max_val = 1e-6_f64;
+    for s in &report.steps {
+        if let Some(tv) = s.measured_tv {
+            max_val = max_val.max(tv);
+        }
+        if let Some(rtv) = s.round_tv {
+            max_val = max_val.max(rtv);
+        }
+        if let Some(kl) = s.anchor_kl {
+            max_val = max_val.max((kl.max(0.0) / 2.0).sqrt());
+        }
+    }
+    if let Some(cap) = report.tv_cap {
+        max_val = max_val.max(cap);
+    }
+    if let Some(ccap) = report.cumulative_tv_cap {
+        max_val = max_val.max(ccap);
+    }
+    max_val *= 1.12;
+
+    let n = report.steps.len();
+    let x_for = |i: usize| -> f64 {
+        if n <= 1 {
+            pad_l + plot_w * 0.5
+        } else {
+            pad_l + (i as f64 / (n - 1) as f64) * plot_w
+        }
+    };
+    let y_for = |v: f64| -> f64 { pad_t + plot_h - (v.max(0.0) / max_val) * plot_h };
+
+    let mut pinsker_pts = String::new();
+    let mut tv_pts = String::new();
+    let mut round_tv_pts = String::new();
+    let mut gap_lines = String::new();
+    let mut dots = String::new();
+    let mut labels = String::new();
+    let mut ratio_labels = String::new();
+    let mut table_rows = String::new();
+    let mut ratios = Vec::new();
+
+    for (i, s) in report.steps.iter().enumerate() {
+        let x = x_for(i);
+        let pinsker = s.anchor_kl.map(|kl| (kl.max(0.0) / 2.0).sqrt());
+        let ratio = match (pinsker, s.measured_tv) {
+            (Some(p), Some(tv)) if tv > 1e-12 => {
+                let r = p / tv;
+                ratios.push(r);
+                Some(r)
+            }
+            _ => None,
+        };
+
+        if let Some(p) = pinsker {
+            let yp = y_for(p);
+            let _ = write!(pinsker_pts, "{x:.1},{yp:.1} ");
+            let _ = write!(
+                dots,
+                "<circle cx=\"{x:.1}\" cy=\"{yp:.1}\" r=\"3.5\" fill=\"#f59e0b\"><title>S{} Pinsker sqrt(KL/2)={p:.4}</title></circle>",
+                s.step_index
+            );
+        }
+        if let Some(tv) = s.measured_tv {
+            let yt = y_for(tv);
+            let _ = write!(tv_pts, "{x:.1},{yt:.1} ");
+            let _ = write!(
+                dots,
+                "<circle cx=\"{x:.1}\" cy=\"{yt:.1}\" r=\"4\" fill=\"#34d399\"><title>S{} measured TV={tv:.4}</title></circle>",
+                s.step_index
+            );
+        }
+        if let Some(rtv) = s.round_tv {
+            let yr = y_for(rtv);
+            let _ = write!(round_tv_pts, "{x:.1},{yr:.1} ");
+            let _ = write!(
+                dots,
+                "<circle cx=\"{x:.1}\" cy=\"{yr:.1}\" r=\"3\" fill=\"#22d3ee\"><title>S{} round TV={rtv:.4}</title></circle>",
+                s.step_index
+            );
+        }
+        if let (Some(p), Some(tv)) = (pinsker, s.measured_tv) {
+            let yp = y_for(p);
+            let yt = y_for(tv);
+            let _ = write!(
+                gap_lines,
+                "<line x1=\"{x:.1}\" y1=\"{yp:.1}\" x2=\"{x:.1}\" y2=\"{yt:.1}\" stroke=\"#475569\" stroke-width=\"6\" stroke-linecap=\"round\" opacity=\"0.45\"/>"
+            );
+            if let Some(r) = ratio {
+                let mid_y = ((yp + yt) * 0.5).clamp(pad_t + 10.0, pad_t + plot_h - 8.0);
+                let _ = write!(
+                    ratio_labels,
+                    "<text x=\"{:.1}\" y=\"{mid_y:.1}\" fill=\"#fde68a\" font-size=\"10\" font-weight=\"600\">{r:.1}x</text>",
+                    x + 6.0
+                );
+            }
+        }
+        let _ = write!(
+            labels,
+            "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"10\">S{}</text>",
+            height - 10.0,
+            s.step_index
+        );
+        let ratio_str = ratio.map_or_else(|| "-".to_string(), |r| format!("{r:.2}x"));
+        let _ = write!(
+            table_rows,
+            "<tr><td>S{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+            s.step_index,
+            fmt_opt_f64(s.anchor_kl, 4),
+            fmt_opt_f64(pinsker, 4),
+            fmt_opt_f64(s.measured_tv, 4),
+            fmt_opt_f64(s.round_tv, 4),
+            ratio_str,
+        );
+    }
+
+    let mut cap_lines = String::new();
+    let y_base = pad_t + plot_h;
+    let x_end = width - pad_r;
+    if let Some(cap) = report.tv_cap {
+        let yc = y_for(cap);
+        let _ = write!(
+            cap_lines,
+            "<line x1=\"{pad_l:.1}\" y1=\"{yc:.1}\" x2=\"{x_end:.1}\" y2=\"{yc:.1}\" stroke=\"#fb7185\" stroke-width=\"1.4\" stroke-dasharray=\"6 4\"/>\
+             <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#fb7185\" font-size=\"10\" text-anchor=\"end\">per-round TV cap {cap:.3}</text>",
+            x_end - 2.0,
+            (yc - 4.0).max(pad_t + 10.0)
+        );
+    }
+    if let Some(ccap) = report.cumulative_tv_cap {
+        let yc = y_for(ccap);
+        let _ = write!(
+            cap_lines,
+            "<line x1=\"{pad_l:.1}\" y1=\"{yc:.1}\" x2=\"{x_end:.1}\" y2=\"{yc:.1}\" stroke=\"#f43f5e\" stroke-width=\"1.6\" stroke-dasharray=\"3 3\"/>\
+             <text x=\"{:.1}\" y=\"{:.1}\" fill=\"#f43f5e\" font-size=\"10\" text-anchor=\"end\">cumulative TV cap {ccap:.3}</text>",
+            x_end - 2.0,
+            (yc - 4.0).max(pad_t + 10.0)
+        );
+    }
+
+    let summary_note = if ratios.is_empty() {
+        "Pinsker upper bound sqrt(KL / 2) vs. measured mean TV.".to_string()
+    } else {
+        let mean_r = ratios.iter().sum::<f64>() / (ratios.len() as f64);
+        let min_r = ratios.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_r = ratios.iter().copied().fold(0.0_f64, f64::max);
+        format!(
+            "Pinsker / TV looseness gap: mean {mean_r:.2}x (range {min_r:.2}x - {max_r:.2}x). Triangle-inequality TV caps preserve substantially more training headroom than KL-Pinsker bounds."
+        )
+    };
+
+    let pinsker_line = if !pinsker_pts.is_empty() {
+        format!(
+            "<polyline fill=\"none\" stroke=\"#f59e0b\" stroke-width=\"2.2\" stroke-dasharray=\"5 3\" points=\"{pinsker_pts}\"/>"
+        )
+    } else {
+        String::new()
+    };
+    let tv_line = if !tv_pts.is_empty() {
+        format!(
+            "<polyline fill=\"none\" stroke=\"#34d399\" stroke-width=\"2.4\" points=\"{tv_pts}\"/>"
+        )
+    } else {
+        String::new()
+    };
+    let rtv_line = if !round_tv_pts.is_empty() {
+        format!(
+            "<polyline fill=\"none\" stroke=\"#22d3ee\" stroke-width=\"1.8\" stroke-dasharray=\"2 3\" points=\"{round_tv_pts}\"/>"
+        )
+    } else {
+        String::new()
+    };
+
+    format!(
+        "<div class=\"panel\">\
+        <h2>Measured Mean TV vs. Pinsker KL Upper Bound sqrt(KL / 2)</h2>\
+        <p class=\"muted\">{summary_note}</p>\
+        <svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Measured TV vs Pinsker KL Upper Bound\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{pad_t:.1}\" x2=\"{pad_l:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_val:.4}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.0000</text>\
+        {gap_lines}{cap_lines}{pinsker_line}{tv_line}{rtv_line}{dots}{ratio_labels}{labels}\
+        <text x=\"{x_end:.1}\" y=\"16\" text-anchor=\"end\" fill=\"#cbd5e1\" font-size=\"10\">amber dashed=Pinsker sqrt(KL/2)  green=measured TV  cyan=round TV</text>\
+        </svg>\
+        <div class=\"table-wrap\" style=\"margin-top:10px\"><table><thead><tr>\
+          <th>Step</th><th>Anchor KL (nats)</th><th>Pinsker sqrt(KL/2)</th><th>Measured Mean TV</th><th>Round TV</th><th>Pinsker / TV</th>\
+        </tr></thead><tbody>{table_rows}</tbody></table></div>\
+        </div>",
+        y_top = pad_t + 9.0,
+    )
+}
+
+fn render_interference_heatmap_svg(matrix: &[Vec<f64>], labels: &[String]) -> String {
+    let n = matrix.len();
+    if n == 0 || matrix.iter().any(|row| row.len() != n) {
+        return String::new();
+    }
+    let label_pad = 72.0_f64;
+    let pad_r = 24.0_f64;
+    let pad_t = 34.0_f64;
+    let pad_b = 20.0_f64;
+    let cell = (320.0 / (n as f64)).clamp(36.0, 68.0);
+    let width = label_pad + (n as f64) * cell + pad_r;
+    let height = pad_t + (n as f64) * cell + pad_b;
+
+    let mut body = String::new();
+    for (i, row) in matrix.iter().enumerate() {
+        let lbl = labels
+            .get(i)
+            .map_or_else(|| format!("R{}", i + 1), Clone::clone);
+        let elbl = escape_html(&lbl);
+        let cy = pad_t + (i as f64 + 0.5) * cell + 4.0;
+        let _ = write!(
+            body,
+            "<text x=\"{:.1}\" y=\"{cy:.1}\" text-anchor=\"end\" fill=\"#cbd5e1\" font-size=\"11\" class=\"mono\">{elbl}</text>",
+            label_pad - 8.0
+        );
+        let cx_top = label_pad + (i as f64 + 0.5) * cell;
+        let _ = write!(
+            body,
+            "<text x=\"{cx_top:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#cbd5e1\" font-size=\"11\" class=\"mono\">{elbl}</text>",
+            pad_t - 10.0
+        );
+        for (j, &val) in row.iter().enumerate() {
+            let x = label_pad + (j as f64) * cell;
+            let y = pad_t + (i as f64) * cell;
+            let fill = cosine_heatmap_color(val);
+            let col_lbl = labels
+                .get(j)
+                .map_or_else(|| format!("R{}", j + 1), Clone::clone);
+            let _ = write!(
+                body,
+                "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{fill}\" stroke=\"#0f172a\" stroke-width=\"2\" rx=\"4\"><title>cos({elbl}, {col}) = {val:.4}</title></rect>\
+                 <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#f8fafc\" font-size=\"11\" font-weight=\"600\">{val:+.2}</text>",
+                cell - 2.0,
+                cell - 2.0,
+                x + (cell - 2.0) * 0.5,
+                y + (cell - 2.0) * 0.5 + 4.0,
+                col = escape_html(&col_lbl),
+            );
+        }
+    }
+
+    format!(
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" style=\"max-width:{:.0}px\" role=\"img\" aria-label=\"Round-to-Round Interference Cosine Heatmap\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        {body}\
+        <text x=\"{label_pad:.1}\" y=\"{:.1}\" fill=\"#94a3b8\" font-size=\"10\">rose=-1.0 (undoing)  slate=0.0 (orthogonal)  emerald=+1.0 (constructive)</text>\
+        </svg>",
+        width.max(460.0),
+        height - 6.0,
+    )
+}
+
+fn render_interference_heatmap_table(matrix: &[Vec<f64>], labels: &[String]) -> String {
+    let n = matrix.len();
+    if n == 0 || matrix.iter().any(|row| row.len() != n) {
+        return String::new();
+    }
+    let mut head = String::from("<th>Round</th>");
+    let mut rows = String::new();
+    for (i, row) in matrix.iter().enumerate() {
+        let lbl = labels
+            .get(i)
+            .map_or_else(|| format!("R{}", i + 1), Clone::clone);
+        let elbl = escape_html(&lbl);
+        let _ = write!(head, "<th class=\"num\">{elbl}</th>");
+        let mut cells = format!("<td class=\"mono\">{elbl}</td>");
+        for &v in row {
+            let bg = cosine_heatmap_color(v);
+            let _ = write!(
+                cells,
+                "<td class=\"num mono\" style=\"background:{bg};color:#f8fafc\">{v:+.4}</td>"
+            );
+        }
+        let _ = write!(rows, "<tr>{cells}</tr>");
+    }
+    format!(
+        "<div class=\"table-wrap\"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
+    )
+}
+
+fn render_trajectory_interference_panel(report: &TrajectoryReport) -> String {
+    if let Some(ref matrix) = report.round_interference_matrix
+        && !matrix.is_empty()
+        && matrix.iter().all(|r| r.len() == matrix.len())
+    {
+        let labels: Vec<String> = match report.round_interference_labels {
+            Some(ref ls) if ls.len() == matrix.len() => ls.clone(),
+            _ => (0..matrix.len()).map(|i| format!("R{}", i + 1)).collect(),
+        };
+        let svg = render_interference_heatmap_svg(matrix, &labels);
+        let table = render_interference_heatmap_table(matrix, &labels);
+        return format!(
+            "<div class=\"panel\">\
+            <h2>Round-to-Round Interference Cosine Heatmap cos(Delta_i, Delta_j)</h2>\
+            <div class=\"charts\" style=\"align-items:start\">\
+              <div>{svg}</div>\
+              <div>{table}</div>\
+            </div>\
+            </div>"
+        );
+    }
+
+    let aligned_steps: Vec<_> = report
+        .steps
+        .iter()
+        .filter(|s| s.step_alignment_cosine.is_some())
+        .collect();
+    if aligned_steps.is_empty() {
+        return String::new();
+    }
+    let mut rows = String::new();
+    for s in aligned_steps {
+        let cos = s.step_alignment_cosine.unwrap_or(0.0);
+        let bg = cosine_heatmap_color(cos);
+        let _ = write!(
+            rows,
+            "<tr><td>S{} vs S{}</td><td class=\"num mono\" style=\"background:{bg};color:#f8fafc\">{cos:+.4}</td><td class=\"num\">{:.6}</td></tr>",
+            s.step_index - 1,
+            s.step_index,
+            s.step_frobenius_norm
+        );
+    }
+    format!(
+        "<div class=\"panel\">\
+        <h2>Round-to-Round Interference Cosine Alignment</h2>\
+        <div class=\"table-wrap\"><table><thead><tr><th>Transition</th><th>cos(Delta_r, Delta_{{r-1}})</th><th>Step ||dW_r||_F</th></tr></thead><tbody>{rows}</tbody></table></div>\
+        </div>"
+    )
+}
 /// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Trajectory Card.
 pub fn render_html_trajectory_card(report: &TrajectoryReport) -> String {
     let badge = if report.passed {
@@ -1082,6 +1461,8 @@ pub fn render_html_trajectory_card(report: &TrajectoryReport) -> String {
     let safe_json = escape_json_for_html_script(&raw_json);
     let norm_svg = render_trajectory_norm_svg(report);
     let layer_svg = render_trajectory_layers_svg(report);
+    let tv_panel = render_tv_vs_pinsker_panel(report);
+    let interference_panel = render_trajectory_interference_panel(report);
 
     let mut step_rows = String::new();
     for s in &report.steps {
@@ -1167,6 +1548,8 @@ button {{ cursor: pointer; background: #082f49; color: var(--text); border: 1px 
     <div class=\"panel\"><h2>Cumulative vs. Step Frobenius Drift</h2>{norm_svg}</div>\n\
     <div class=\"panel\"><h2>Per-Layer Cumulative Frobenius Curves</h2>{layer_svg}</div>\n\
   </div>\n\
+  {tv_panel}\n\
+  {interference_panel}\n\
   <div class=\"panel\">\n\
     <h2>Step-by-Step Checkpoint Geometry</h2>\n\
     <div style=\"margin-bottom:10px\"><button id=\"dlTrajJson\" type=\"button\">Download Trajectory JSON</button></div>\n\
@@ -1214,6 +1597,237 @@ pub fn write_html_trajectory_card(
         fs::create_dir_all(parent)?;
     }
     let html = render_html_trajectory_card(report);
+    fs::write(out_path, html.as_bytes())?;
+    Ok(out_path.to_path_buf())
+}
+
+fn render_interference_layer_curves_svg(report: &InterferenceReport) -> String {
+    if report.layer_cumulative_frobenius.is_empty() {
+        return "<p class=\"muted\">No layer-indexed modules detected.</p>".to_string();
+    }
+    let width = 760.0_f64;
+    let height = 220.0_f64;
+    let pad_l = 56.0_f64;
+    let pad_r = 18.0_f64;
+    let pad_t = 20.0_f64;
+    let pad_b = 34.0_f64;
+    let plot_w = width - pad_l - pad_r;
+    let plot_h = height - pad_t - pad_b;
+    let max_val = report
+        .layer_cumulative_frobenius
+        .values()
+        .flatten()
+        .copied()
+        .fold(0.0_f64, f64::max)
+        .max(1e-9);
+    let palette = [
+        "#22d3ee", "#34d399", "#fbbf24", "#f472b6", "#a855f7", "#38bdf8",
+    ];
+    let mut lines = String::new();
+    for (idx, (&layer_idx, series)) in report
+        .layer_cumulative_frobenius
+        .iter()
+        .take(12)
+        .enumerate()
+    {
+        let color = palette[idx % palette.len()];
+        let n = series.len();
+        let mut pts = String::new();
+        for (i, &val) in series.iter().enumerate() {
+            let x = if n <= 1 {
+                pad_l + plot_w * 0.5
+            } else {
+                pad_l + (i as f64 / (n - 1) as f64) * plot_w
+            };
+            let y = pad_t + plot_h - (val / max_val) * plot_h;
+            let _ = write!(pts, "{x:.1},{y:.1} ");
+        }
+        let _ = write!(
+            lines,
+            "<polyline fill=\"none\" stroke=\"{color}\" stroke-width=\"1.8\" points=\"{pts}\"><title>Layer {layer_idx}</title></polyline>"
+        );
+    }
+    let mut x_labels = String::new();
+    let n_r = report.adapter_paths.len();
+    for i in 0..n_r {
+        let x = if n_r <= 1 {
+            pad_l + plot_w * 0.5
+        } else {
+            pad_l + (i as f64 / (n_r - 1) as f64) * plot_w
+        };
+        let _ = write!(
+            x_labels,
+            "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"10\">R{}</text>",
+            height - 10.0,
+            i + 1
+        );
+    }
+    format!(
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" role=\"img\" aria-label=\"Per-Layer Cumulative LoRA Frobenius Drift\">\
+        <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
+        <line x1=\"{pad_l:.1}\" y1=\"{y_base:.1}\" x2=\"{x_end:.1}\" y2=\"{y_base:.1}\" stroke=\"#334155\" stroke-width=\"1\"/>\
+        <text x=\"8\" y=\"{y_top:.1}\" fill=\"#94a3b8\" font-size=\"10\">{max_val:.4}</text>\
+        <text x=\"8\" y=\"{y_base:.1}\" fill=\"#94a3b8\" font-size=\"10\">0.0000</text>\
+        {lines}{x_labels}\
+        </svg>",
+        y_base = pad_t + plot_h,
+        x_end = width - pad_r,
+        y_top = pad_t + 9.0,
+    )
+}
+
+/// Render a standalone, zero-CDN, ASCII-only interactive HTML5 LoRA Interference Card.
+pub fn render_html_interference_card(report: &InterferenceReport) -> String {
+    let badge = if report.passed {
+        "<span class=\"badge badge-pass\">INTERFERENCE PASS</span>"
+    } else {
+        "<span class=\"badge badge-fail\">INTERFERENCE FAIL</span>"
+    };
+    let labels: Vec<String> = (0..report.adapter_paths.len())
+        .map(|i| format!("R{}", i + 1))
+        .collect();
+    let heatmap_svg = render_interference_heatmap_svg(&report.pairwise_round_cosine, &labels);
+    let heatmap_table = render_interference_heatmap_table(&report.pairwise_round_cosine, &labels);
+    let layer_svg = render_interference_layer_curves_svg(report);
+    let raw_json = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
+    let safe_json = escape_json_for_html_script(&raw_json);
+
+    let mut violations_html = String::new();
+    if !report.violations.is_empty() {
+        violations_html
+            .push_str("<div class=\"alert-fail\"><strong>Threshold Violations:</strong><ul>");
+        for v in &report.violations {
+            let _ = write!(violations_html, "<li>{}</li>", escape_html(v));
+        }
+        violations_html.push_str("</ul></div>");
+    }
+
+    let mut trans_rows = String::new();
+    for t in &report.transitions {
+        let _ = write!(
+            trans_rows,
+            "<tr><td>R{} -&gt; R{}</td><td class=\"mono\">{}</td><td class=\"num\">{:+.4}</td><td class=\"num\">{:+.4}</td><td class=\"num\">{:.4}</td><td class=\"num\">{:.4}</td><td class=\"num\">{:.4}</td><td class=\"num\">{:.4}</td><td class=\"num\">{:.4}</td><td class=\"num\">{} / {} / {}</td></tr>",
+            t.round_index - 1,
+            t.round_index,
+            escape_html(&t.candidate_adapter),
+            t.round_delta_cosine,
+            t.parent_cosine,
+            t.undone_share,
+            t.output_overlap,
+            t.chance_overlap,
+            t.update_to_parent_norm,
+            t.mean_subspace_overlap_ratio,
+            fmt_opt_f64(t.min_principal_angle_deg, 1),
+            fmt_opt_f64(t.mean_principal_angle_deg, 1),
+            fmt_opt_f64(t.max_principal_angle_deg, 1),
+        );
+    }
+
+    format!(
+        "<!DOCTYPE html>\n\
+<html lang=\"en\">\n\
+<head>\n\
+<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>schlieren LoRA Chain Interference Card</title>\n\
+<style>\n\
+:root {{ color-scheme: dark; --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #22d3ee; }}\n\
+* {{ box-sizing: border-box; }}\n\
+body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }}\n\
+.wrap {{ max-width: 1280px; margin: 0 auto; padding: 24px; }}\n\
+.hero {{ background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }}\n\
+.hero-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}\n\
+.brand {{ font-size: 22px; font-weight: 700; color: #f8fafc; }} .brand span {{ color: var(--accent); }}\n\
+.badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
+.badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
+.badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
+.kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}\n\
+.kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}\n\
+.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }}\n\
+.panel h2 {{ margin: 0 0 12px 0; font-size: 15px; }}\n\
+.chart-svg {{ width: 100%; height: auto; display: block; }}\n\
+.table-wrap {{ overflow-x: auto; }}\n\
+table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}\n\
+th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}\n\
+th {{ color: var(--muted); font-weight: 600; }}\n\
+.num {{ text-align: right; font-variant-numeric: tabular-nums; }}\n\
+.mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}\n\
+button {{ cursor: pointer; background: #082f49; color: var(--text); border: 1px solid #0284c7; border-radius: 6px; padding: 7px 10px; font-size: 13px; }}\n\
+.muted {{ color: var(--muted); font-size: 13px; }}\n\
+.alert-fail {{ background: rgba(244,63,94,0.14); border: 1px solid rgba(251,113,133,0.45); color: #fecdd3; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }}\n\
+</style>\n\
+</head>\n\
+<body>\n\
+<div class=\"wrap\">\n\
+  <div class=\"hero\">\n\
+    <div class=\"hero-top\">\n\
+      <div class=\"brand\"><span>schlieren</span> LoRA Chain Interference Card</div>\n\
+      <div>{badge}</div>\n\
+    </div>\n\
+    <p class=\"muted\">Rounds: {rounds} | Shared adapted modules: {mods}</p>\n\
+  </div>\n\
+  {violations_html}\n\
+  <div class=\"kpis\">\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Drift Efficiency</div><div class=\"kpi-val\">{eff:.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Path Tortuosity</div><div class=\"kpi-val\">{tort:.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Path Length</div><div class=\"kpi-val\">{plen:.6}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Net Displacement</div><div class=\"kpi-val\">{ndisp:.6}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Mean Round Cos</div><div class=\"kpi-val\">{mcos:+.4}</div></div>\n\
+    <div class=\"kpi\"><div class=\"kpi-label\">Min Round Cos</div><div class=\"kpi-val\">{mincos:+.4}</div></div>\n\
+  </div>\n\
+  <div class=\"panel\">\n\
+    <h2>Round-to-Round Interference Cosine Heatmap cos(Delta_i, Delta_j)</h2>\n\
+    <div class=\"charts\" style=\"align-items:start\"><div>{heatmap_svg}</div><div>{heatmap_table}</div></div>\n\
+  </div>\n\
+  <div class=\"panel\"><h2>Per-Layer Cumulative LoRA Frobenius Drift</h2>{layer_svg}</div>\n\
+  <div class=\"panel\">\n\
+    <h2>Round Transitions &amp; Subspace Overlap</h2>\n\
+    <div style=\"margin-bottom:10px\"><button id=\"dlInterJson\" type=\"button\">Download Interference JSON</button></div>\n\
+    <div class=\"table-wrap\"><table><thead><tr>\n\
+      <th>Transition</th><th>Candidate</th><th>cos(Delta_r,Delta_r-1)</th><th>cos(Delta_r,C_r-1)</th><th>Undone</th><th>Out Overlap</th><th>Chance</th><th>||Delta||/||P||</th><th>Sub Overlap</th><th>Angles min/mean/max (deg)</th>\n\
+    </tr></thead><tbody>{trans_rows}</tbody></table></div>\n\
+  </div>\n\
+</div>\n\
+<script id=\"schlieren-inter-data\" type=\"application/json\">{safe_json}</script>\n\
+<script>\n\
+(function(){{\n\
+  document.getElementById('dlInterJson').addEventListener('click', function() {{\n\
+    var txt = document.getElementById('schlieren-inter-data').textContent;\n\
+    var blob = new Blob([txt], {{ type: 'application/json' }});\n\
+    var a = document.createElement('a');\n\
+    a.href = URL.createObjectURL(blob);\n\
+    a.download = 'schlieren-interference.json';\n\
+    a.click();\n\
+  }});\n\
+}})();\n\
+</script>\n\
+</body>\n\
+</html>\n",
+        rounds = report.adapter_paths.len(),
+        mods = report.module_count,
+        eff = report.drift_efficiency,
+        tort = report.tortuosity,
+        plen = report.path_length,
+        ndisp = report.net_displacement,
+        mcos = report.mean_round_delta_cosine,
+        mincos = report.min_round_delta_cosine,
+    )
+}
+
+/// Write a standalone HTML5 LoRA Chain Interference Card to `out_path`.
+pub fn write_html_interference_card(
+    report: &InterferenceReport,
+    out_path: &Path,
+) -> Result<PathBuf, SchlierenError> {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let html = render_html_interference_card(report);
     fs::write(out_path, html.as_bytes())?;
     Ok(out_path.to_path_buf())
 }
@@ -1407,6 +2021,9 @@ mod tests {
                     step_alignment_cosine: None,
                     top_hotspot_tensor: "model.layers.0.self_attn.q_proj.weight".to_string(),
                     top_hotspot_spectral_norm: 0.15,
+                    measured_tv: None,
+                    anchor_kl: None,
+                    round_tv: None,
                     gate: GateVerdict {
                         passed: true,
                         violations: Vec::new(),
@@ -1424,6 +2041,9 @@ mod tests {
                     step_alignment_cosine: Some(0.92),
                     top_hotspot_tensor: "model.layers.0.self_attn.q_proj.weight".to_string(),
                     top_hotspot_spectral_norm: 0.3,
+                    measured_tv: None,
+                    anchor_kl: None,
+                    round_tv: None,
                     gate: GateVerdict {
                         passed: true,
                         violations: Vec::new(),
@@ -1432,6 +2052,10 @@ mod tests {
             ],
             layer_cumulative_frobenius: [(0, vec![0.2, 0.4])].into_iter().collect(),
             hotspot_tensors: vec!["model.layers.0.self_attn.q_proj.weight".to_string()],
+            tv_cap: None,
+            cumulative_tv_cap: None,
+            round_interference_matrix: None,
+            round_interference_labels: None,
             passed: true,
         };
         let html = render_html_trajectory_card(&rep);
@@ -1443,5 +2067,111 @@ mod tests {
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("Trajectory Card"));
         assert!(html.contains("polyline"));
+    }
+
+    #[test]
+    fn trajectory_card_renders_tv_vs_pinsker_and_interference_heatmap() {
+        let rep = TrajectoryReport {
+            schema: schlieren_core::TRAJECTORY_REPORT_SCHEMA.to_string(),
+            base_path: "Qwen/Qwen3-0.6B".to_string(),
+            checkpoint_paths: vec![
+                "base".to_string(),
+                "drift_x32_s0".to_string(),
+                "drift_x64_s1".to_string(),
+                "drift_hot_s1".to_string(),
+            ],
+            architecture: sample_report().architecture,
+            shared_tensor_count: 1,
+            total_path_length: 0.6,
+            net_displacement: 0.5,
+            tortuosity: 1.2,
+            mean_step_alignment: Some(0.65),
+            steps: vec![
+                schlieren_core::TrajectoryStepMetric {
+                    step_index: 1,
+                    checkpoint_path: "drift_x32_s0".to_string(),
+                    cumulative_frobenius_norm: 0.2,
+                    cumulative_max_spectral_norm: 0.1,
+                    cumulative_min_stable_rank: 1.5,
+                    cumulative_max_intruder_score: None,
+                    step_frobenius_norm: 0.2,
+                    step_max_spectral_norm: 0.1,
+                    step_alignment_cosine: None,
+                    top_hotspot_tensor: "q_proj".to_string(),
+                    top_hotspot_spectral_norm: 0.1,
+                    measured_tv: Some(0.0227),
+                    anchor_kl: Some(0.070),
+                    round_tv: Some(0.0227),
+                    gate: GateVerdict {
+                        passed: true,
+                        violations: Vec::new(),
+                    },
+                },
+                schlieren_core::TrajectoryStepMetric {
+                    step_index: 2,
+                    checkpoint_path: "drift_x64_s1".to_string(),
+                    cumulative_frobenius_norm: 0.35,
+                    cumulative_max_spectral_norm: 0.18,
+                    cumulative_min_stable_rank: 1.6,
+                    cumulative_max_intruder_score: None,
+                    step_frobenius_norm: 0.2,
+                    step_max_spectral_norm: 0.12,
+                    step_alignment_cosine: Some(0.72),
+                    top_hotspot_tensor: "q_proj".to_string(),
+                    top_hotspot_spectral_norm: 0.18,
+                    measured_tv: Some(0.0349),
+                    anchor_kl: Some(0.137),
+                    round_tv: Some(0.024),
+                    gate: GateVerdict {
+                        passed: true,
+                        violations: Vec::new(),
+                    },
+                },
+                schlieren_core::TrajectoryStepMetric {
+                    step_index: 3,
+                    checkpoint_path: "drift_hot_s1".to_string(),
+                    cumulative_frobenius_norm: 0.5,
+                    cumulative_max_spectral_norm: 0.25,
+                    cumulative_min_stable_rank: 1.7,
+                    cumulative_max_intruder_score: None,
+                    step_frobenius_norm: 0.2,
+                    step_max_spectral_norm: 0.15,
+                    step_alignment_cosine: Some(0.58),
+                    top_hotspot_tensor: "q_proj".to_string(),
+                    top_hotspot_spectral_norm: 0.25,
+                    measured_tv: Some(0.0525),
+                    anchor_kl: Some(0.253),
+                    round_tv: Some(0.035),
+                    gate: GateVerdict {
+                        passed: true,
+                        violations: Vec::new(),
+                    },
+                },
+            ],
+            layer_cumulative_frobenius: [(0, vec![0.2, 0.35, 0.5])].into_iter().collect(),
+            hotspot_tensors: vec!["q_proj".to_string()],
+            tv_cap: Some(0.068),
+            cumulative_tv_cap: Some(0.205),
+            round_interference_matrix: Some(vec![
+                vec![1.0, 0.72, -0.15],
+                vec![0.72, 1.0, 0.58],
+                vec![-0.15, 0.58, 1.0],
+            ]),
+            round_interference_labels: Some(vec![
+                "R1".to_string(),
+                "R2".to_string(),
+                "R3".to_string(),
+            ]),
+            passed: true,
+        };
+        let html = render_html_trajectory_card(&rep);
+        assert!(html.is_ascii());
+        assert!(html.contains("Measured Mean TV vs. Pinsker KL Upper Bound"));
+        assert!(html.contains("Pinsker / TV looseness gap"));
+        assert!(html.contains("per-round TV cap 0.068"));
+        assert!(html.contains("cumulative TV cap 0.205"));
+        assert!(html.contains("Round-to-Round Interference Cosine Heatmap"));
+        assert!(html.contains("-0.15"));
+        assert!(html.contains("7.50x") || html.contains("7.5x"));
     }
 }

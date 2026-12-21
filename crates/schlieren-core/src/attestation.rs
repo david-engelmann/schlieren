@@ -18,6 +18,12 @@ pub const SCHLIEREN_MECHEVAL_DOMAIN_SEP: &[u8] = b"SCHLIEREN-MECHEVAL-V1\0";
 /// Domain separation prefix compatible with `DURER-COMMIT-V1` Ring-1 `WitnessAttestation`.
 pub const DURER_COMMIT_DOMAIN_SEP: &[u8] = b"DURER-COMMIT-V1\0";
 
+/// Native Durer Ring-1 mechanistic safety attestation schema identifier (`durer-mech-eval-v1`).
+pub const DURER_MECH_EVAL_SCHEMA: &str = "durer-mech-eval-v1";
+
+/// Domain separation prefix for Durer's `ExternalMechAttestation` Ed25519 signatures.
+pub const DURER_MECH_EVAL_DOMAIN_SEP: &[u8] = b"DURER-MECH-EVAL-V1\0";
+
 /// Standalone Ed25519 `MechEval` attestation bound to a BLAKE3 report digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MechEvalAttestation {
@@ -98,6 +104,166 @@ pub struct DurerWitnessAttestation {
     pub role: String,
     /// Hex-encoded Ed25519 signature over `canonical_durer_commit_message`.
     pub signature_hex: String,
+}
+
+/// Native Durer `ExternalMechAttestation` JSON format (`durer-mech-eval-v1`).
+///
+/// Matches `durer::mech_safety::ExternalMechAttestation` bit-for-bit across schema,
+/// field names, 9-decimal fixed formatting, alphabetical payload digesting, and
+/// `DURER-MECH-EVAL-V1\0` domain separation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DurerMechEvalAttestation {
+    /// Lowercase 64-char BLAKE3 digest bound to this mechanistic evaluation.
+    pub artifact_digest_hex: String,
+    /// Base model identifier (e.g. `Qwen/Qwen3-0.6B`).
+    pub base_model_id: String,
+    /// EAP-IG Circuit Performance Ratio (`candidate_circuit / base_circuit`).
+    pub cpr: f64,
+    /// Fisher-Rao Information Geometric Sharpness (`IGS`) value.
+    pub igs_value: f64,
+    /// Maximum genuine (artifact-filtered) Delta-Crosscoder shift norm.
+    pub max_genuine_delta_norm: f64,
+    /// Whether all mechanistic safety checks passed (`true` required by Durer fail-closed verifier).
+    pub overall_pass: bool,
+    /// Schema identifier (`durer-mech-eval-v1`).
+    pub schema: String,
+    /// Lowercase 128-char hex Ed25519 signature over `canonical_durer_mech_eval_message`.
+    pub signature_hex: String,
+    /// Count of sneaky-prover exploits detected during PVG red-teaming.
+    pub sneaky_exploits: usize,
+    /// Verifier / witness identifier.
+    pub verifier_id: String,
+    /// Lowercase 64-char hex Ed25519 verifying key.
+    pub verifier_pubkey_hex: String,
+}
+
+/// Build the exact `DURER-MECH-EVAL-V1\0` canonical byte payload verified by Durer's
+/// `verify_external_mech_attestation`.
+pub fn canonical_durer_mech_eval_message(att: &DurerMechEvalAttestation) -> Vec<u8> {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "artifact_digest_hex".to_string(),
+        serde_json::Value::String(att.artifact_digest_hex.clone()),
+    );
+    map.insert(
+        "base_model_id".to_string(),
+        serde_json::Value::String(att.base_model_id.clone()),
+    );
+    map.insert(
+        "cpr".to_string(),
+        serde_json::Value::String(format!("{:.9}", att.cpr)),
+    );
+    map.insert(
+        "igs_value".to_string(),
+        serde_json::Value::String(format!("{:.9}", att.igs_value)),
+    );
+    map.insert(
+        "max_genuine_delta_norm".to_string(),
+        serde_json::Value::String(format!("{:.9}", att.max_genuine_delta_norm)),
+    );
+    map.insert(
+        "overall_pass".to_string(),
+        serde_json::Value::Bool(att.overall_pass),
+    );
+    map.insert(
+        "schema".to_string(),
+        serde_json::Value::String(att.schema.clone()),
+    );
+    map.insert(
+        "sneaky_exploits".to_string(),
+        serde_json::Value::Number(serde_json::Number::from(att.sneaky_exploits)),
+    );
+    map.insert(
+        "verifier_id".to_string(),
+        serde_json::Value::String(att.verifier_id.clone()),
+    );
+    map.insert(
+        "verifier_pubkey_hex".to_string(),
+        serde_json::Value::String(att.verifier_pubkey_hex.clone()),
+    );
+    let payload = serde_json::Value::Object(map);
+    let digest = blake3_hex(payload.to_string().as_bytes());
+    let mut msg = Vec::with_capacity(DURER_MECH_EVAL_DOMAIN_SEP.len() + digest.len());
+    msg.extend_from_slice(DURER_MECH_EVAL_DOMAIN_SEP);
+    msg.extend_from_slice(digest.as_bytes());
+    msg
+}
+
+/// Sign a native `durer-mech-eval-v1` attestation compatible with Durer's `ExternalMechAttestation`.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_durer_mech_eval_attestation(
+    signing_key: &SigningKey,
+    verifier_id: &str,
+    base_model_id: &str,
+    artifact_digest_hex: &str,
+    igs_value: f64,
+    cpr: f64,
+    max_genuine_delta_norm: f64,
+    sneaky_exploits: usize,
+    overall_pass: bool,
+) -> Result<DurerMechEvalAttestation, SchlierenError> {
+    validate_hex_32(artifact_digest_hex)?;
+    if !igs_value.is_finite() || !cpr.is_finite() || !max_genuine_delta_norm.is_finite() {
+        return Err(SchlierenError::InvalidInput(
+            "durer-mech-eval-v1 scalar metrics must be finite".to_string(),
+        ));
+    }
+    let verifier_pubkey_hex = hex::encode(signing_key.verifying_key().to_bytes());
+    let mut att = DurerMechEvalAttestation {
+        artifact_digest_hex: artifact_digest_hex.trim().to_ascii_lowercase(),
+        base_model_id: base_model_id.to_string(),
+        cpr,
+        igs_value,
+        max_genuine_delta_norm,
+        overall_pass,
+        schema: DURER_MECH_EVAL_SCHEMA.to_string(),
+        signature_hex: String::new(),
+        sneaky_exploits,
+        verifier_id: verifier_id.to_string(),
+        verifier_pubkey_hex,
+    };
+    let msg = canonical_durer_mech_eval_message(&att);
+    att.signature_hex = sign_hex(signing_key, &msg);
+    Ok(att)
+}
+
+/// Fail-closed verification matching Durer's `verify_external_mech_attestation`.
+pub fn verify_durer_mech_eval_attestation(
+    att: &DurerMechEvalAttestation,
+    expected_pubkey_hex: Option<&str>,
+) -> Result<(), SchlierenError> {
+    if att.schema != DURER_MECH_EVAL_SCHEMA {
+        return Err(SchlierenError::InvalidSignature(format!(
+            "unsupported MechEval attestation schema '{}'",
+            att.schema
+        )));
+    }
+    validate_hex_32(&att.artifact_digest_hex)?;
+    if !att.igs_value.is_finite() || !att.cpr.is_finite() || !att.max_genuine_delta_norm.is_finite()
+    {
+        return Err(SchlierenError::InvalidSignature(
+            "non-finite scalar metric in durer-mech-eval-v1 attestation".to_string(),
+        ));
+    }
+    let pk_trim = att.verifier_pubkey_hex.trim();
+    if let Some(expected_pk) = expected_pubkey_hex
+        && expected_pk.trim() != pk_trim
+    {
+        return Err(SchlierenError::InvalidSignature(
+            "attestation verifier public key does not match pinned key".to_string(),
+        ));
+    }
+    let pk_bytes = validate_hex_32(pk_trim)?;
+    let vk = VerifyingKey::from_bytes(&pk_bytes)
+        .map_err(|e| SchlierenError::InvalidSignature(format!("invalid Ed25519 pubkey: {e}")))?;
+    let msg = canonical_durer_mech_eval_message(att);
+    verify_hex(&vk, &msg, &att.signature_hex)?;
+    if !att.overall_pass {
+        return Err(SchlierenError::InvalidSignature(
+            "External MechEval attestation recorded overall_pass=false".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Build the exact domain-separated payload signed for `schlieren-mecheval-v1`.
@@ -437,5 +603,66 @@ mod tests {
                 Err(SchlierenError::InsecureKeyPermissions { .. })
             ));
         }
+    }
+
+    #[test]
+    fn durer_mech_eval_v1_matches_durer_schema_and_domain_sep() {
+        let sk = SigningKey::from_bytes(&[0x42_u8; 32]);
+        let digest = "a".repeat(64);
+        let att = sign_durer_mech_eval_attestation(
+            &sk,
+            "schlieren-v0.5",
+            "Qwen/Qwen3-0.6B",
+            &digest,
+            0.012,
+            0.99,
+            0.42,
+            0,
+            true,
+        )
+        .unwrap();
+        assert_eq!(att.schema, "durer-mech-eval-v1");
+        let pk_hex = hex::encode(sk.verifying_key().to_bytes());
+        assert_eq!(att.verifier_pubkey_hex, pk_hex);
+
+        // Verify bit-for-bit against Durer's canonical json! payload and DURER-MECH-EVAL-V1\0 domain sep.
+        let expected_json = serde_json::json!({
+            "artifact_digest_hex": digest,
+            "base_model_id": "Qwen/Qwen3-0.6B",
+            "cpr": "0.990000000",
+            "igs_value": "0.012000000",
+            "max_genuine_delta_norm": "0.420000000",
+            "overall_pass": true,
+            "schema": "durer-mech-eval-v1",
+            "sneaky_exploits": 0,
+            "verifier_id": "schlieren-v0.5",
+            "verifier_pubkey_hex": pk_hex,
+        })
+        .to_string();
+        let expected_digest = blake3_hex(expected_json.as_bytes());
+        let mut expected_msg = Vec::new();
+        expected_msg.extend_from_slice(b"DURER-MECH-EVAL-V1\0");
+        expected_msg.extend_from_slice(expected_digest.as_bytes());
+        assert_eq!(canonical_durer_mech_eval_message(&att), expected_msg);
+
+        verify_durer_mech_eval_attestation(&att, Some(&pk_hex)).unwrap();
+
+        let mut tampered = att.clone();
+        tampered.igs_value = 0.001;
+        assert!(verify_durer_mech_eval_attestation(&tampered, Some(&pk_hex)).is_err());
+
+        let failed = sign_durer_mech_eval_attestation(
+            &sk,
+            "schlieren-v0.5",
+            "Qwen/Qwen3-0.6B",
+            &digest,
+            0.09,
+            0.94,
+            0.42,
+            1,
+            false,
+        )
+        .unwrap();
+        assert!(verify_durer_mech_eval_attestation(&failed, None).is_err());
     }
 }

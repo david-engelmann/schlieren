@@ -39,6 +39,15 @@ pub struct TrajectoryStepMetric {
     pub top_hotspot_tensor: String,
     /// Largest cumulative spectral norm at step `t`.
     pub top_hotspot_spectral_norm: f64,
+    /// Optional measured mean total-variation distance from base on anchor prompts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_tv: Option<f64>,
+    /// Optional measured mean KL divergence (nats) from base on anchor prompts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_kl: Option<f64>,
+    /// Optional measured per-round total-variation distance from the previous step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_tv: Option<f64>,
     /// Configured `DiffConfig` gate verdict evaluated on cumulative diff `ckpt[t] - ckpt[0]`.
     pub gate: GateVerdict,
 }
@@ -71,6 +80,18 @@ pub struct TrajectoryReport {
     pub layer_cumulative_frobenius: BTreeMap<usize, Vec<f64>>,
     /// Global top hotspot tensor names ranked by final cumulative spectral norm.
     pub hotspot_tensors: Vec<String>,
+    /// Optional per-round TV cap rendered on the TV vs. Pinsker KL chart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tv_cap: Option<f64>,
+    /// Optional cumulative TV cap rendered on the TV vs. Pinsker KL chart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cumulative_tv_cap: Option<f64>,
+    /// Optional symmetric `R x R` pairwise round-delta cosine similarity matrix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_interference_matrix: Option<Vec<Vec<f64>>>,
+    /// Optional round labels matching rows/columns of `round_interference_matrix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_interference_labels: Option<Vec<String>>,
     /// `true` iff every step passes configured `DiffConfig` gates.
     pub passed: bool,
 }
@@ -229,6 +250,9 @@ pub fn analyze_trajectory(
             step_alignment_cosine: step_delta.alignment_cosine,
             top_hotspot_tensor: top_name,
             top_hotspot_spectral_norm: top_spec,
+            measured_tv: None,
+            anchor_kl: None,
+            round_tv: None,
             gate: cum.gate.clone(),
         });
         final_report = Some(cum);
@@ -272,6 +296,10 @@ pub fn analyze_trajectory(
         steps,
         layer_cumulative_frobenius: layer_curves,
         hotspot_tensors,
+        tv_cap: None,
+        cumulative_tv_cap: None,
+        round_interference_matrix: None,
+        round_interference_labels: None,
         passed,
     })
 }

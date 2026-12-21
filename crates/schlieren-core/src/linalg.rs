@@ -351,6 +351,268 @@ pub fn top_k_singular_values_dense(mat: &[f64], rows: usize, cols: usize, k: usi
     SvdSummary::from_singular_values(frob_sq, svals, k_eff)
 }
 
+/// Principal-angle and projection-overlap summary between two orthonormal subspaces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrincipalAngleSummary {
+    /// Number of principal angles compared (`min(d1, d2)`).
+    pub rank_compared: usize,
+    /// Cosines of principal angles sorted descending, clamped to `[0.0, 1.0]`.
+    pub cosines: Vec<f64>,
+    /// Normalized projection overlap `sum(cos^2(theta_i)) / min(d1, d2)` in `[0.0, 1.0]`.
+    pub overlap_ratio: f64,
+    /// Smallest principal angle in degrees (`0.0` = shared direction).
+    pub min_angle_deg: f64,
+    /// Mean principal angle in degrees.
+    pub mean_angle_deg: f64,
+    /// Largest principal angle in degrees (`90.0` = orthogonal direction).
+    pub max_angle_deg: f64,
+}
+
+/// Orthonormal left singular subspace summary for a low-rank factored matrix `B @ A`.
+#[derive(Debug, Clone)]
+pub struct FactorizedSubspace {
+    /// Exact Frobenius norm `||B @ A||_F`.
+    pub frobenius_norm: f64,
+    /// Positive singular values above relative cutoff `1e-9 * sigma_1`.
+    pub singular_values: Vec<f64>,
+    /// Row-major `m x rank` matrix whose columns form an orthonormal left singular basis.
+    pub left_basis: Vec<f64>,
+    /// Effective numerical rank (`left_basis.len() / m`).
+    pub rank: usize,
+}
+
+/// Compute exact Frobenius inner product `<B1 @ A1, B2 @ A2>_F` without dense materialization.
+///
+/// `B1` is `(m x r1)`, `A1` is `(r1 x n)`, `B2` is `(m x r2)`, `A2` is `(r2 x n)`.
+#[allow(clippy::too_many_arguments)]
+pub fn factorized_frobenius_inner(
+    b1: &[f64],
+    r1: usize,
+    a1: &[f64],
+    b2: &[f64],
+    r2: usize,
+    a2: &[f64],
+    m: usize,
+    n: usize,
+) -> f64 {
+    if m == 0 || n == 0 || r1 == 0 || r2 == 0 {
+        return 0.0;
+    }
+    let gb = matmul_ta_b(b1, b2, r1, m, r2);
+    let ga = matmul_at_bt(a2, a1, r2, n, r1);
+    let mut trace = 0.0_f64;
+    for p in 0..r1 {
+        for q in 0..r2 {
+            trace += gb[p * r2 + q] * ga[q * r1 + p];
+        }
+    }
+    trace
+}
+
+/// Compute exact Frobenius norm, singular values, and orthonormal left singular basis of `B @ A`
+/// (`B` is `m x r`, `A` is `r x n`) without materializing the dense `m x n` product when `m, n >= r`.
+pub fn factorized_left_subspace(
+    b: &[f64],
+    m: usize,
+    r: usize,
+    a: &[f64],
+    n: usize,
+    max_rank: Option<usize>,
+) -> FactorizedSubspace {
+    if m == 0 || n == 0 || r == 0 {
+        return FactorizedSubspace {
+            frobenius_norm: 0.0,
+            singular_values: Vec::new(),
+            left_basis: Vec::new(),
+            rank: 0,
+        };
+    }
+
+    if m < r || n < r {
+        let dense = matmul(b, a, m, r, n);
+        let max_abs = dense.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+        if max_abs <= 1e-30 {
+            return FactorizedSubspace {
+                frobenius_norm: 0.0,
+                singular_values: Vec::new(),
+                left_basis: Vec::new(),
+                rank: 0,
+            };
+        }
+        let inv = 1.0 / max_abs;
+        let scaled: Vec<f64> = dense.iter().map(|&v| v * inv).collect();
+        let frob_norm = max_abs * scaled.iter().map(|&v| v * v).sum::<f64>().sqrt();
+        let (svals, u_full, k_avail) = if m <= n {
+            let mut gram = matmul_at_bt(&scaled, &scaled, m, n, m);
+            let (eigs, vecs) = jacobi_symmetric_eigenpairs(&mut gram, m);
+            let sv: Vec<f64> = eigs.iter().map(|&e| max_abs * e.sqrt()).collect();
+            (sv, vecs, m)
+        } else {
+            let mut gram = matmul_ta_b(&scaled, &scaled, n, m, n);
+            let (eigs, v_vecs) = jacobi_symmetric_eigenpairs(&mut gram, n);
+            let sv: Vec<f64> = eigs.iter().map(|&e| max_abs * e.sqrt()).collect();
+            let av = matmul(&scaled, &v_vecs, m, n, n);
+            let mut u = vec![0.0_f64; m * n];
+            for j in 0..n {
+                let s_scaled = eigs[j].sqrt();
+                if s_scaled > 1e-12 {
+                    let s_inv = 1.0 / s_scaled;
+                    for i in 0..m {
+                        u[i * n + j] = av[i * n + j] * s_inv;
+                    }
+                }
+            }
+            (sv, u, n)
+        };
+        let s0 = svals.first().copied().unwrap_or(0.0);
+        let cutoff = 1e-9 * s0.max(1e-30);
+        let cap = max_rank.unwrap_or(k_avail).min(k_avail);
+        let keep = svals.iter().take(cap).take_while(|&&s| s > cutoff).count();
+        let mut basis = vec![0.0_f64; m * keep];
+        for i in 0..m {
+            for j in 0..keep {
+                basis[i * keep + j] = u_full[i * k_avail + j];
+            }
+        }
+        return FactorizedSubspace {
+            frobenius_norm: frob_norm,
+            singular_values: svals.into_iter().take(keep).collect(),
+            left_basis: basis,
+            rank: keep,
+        };
+    }
+
+    let (q_b, r_b) = thin_qr(b, m, r);
+    let a_t = transpose(a, r, n);
+    let (_, r_a) = thin_qr(&a_t, n, r);
+    let core = matmul_at_bt(&r_b, &r_a, r, r, r);
+
+    let max_abs = core.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    if max_abs <= 1e-30 {
+        return FactorizedSubspace {
+            frobenius_norm: 0.0,
+            singular_values: Vec::new(),
+            left_basis: Vec::new(),
+            rank: 0,
+        };
+    }
+    let inv = 1.0 / max_abs;
+    let core_scaled: Vec<f64> = core.iter().map(|&v| v * inv).collect();
+    let frob_norm = max_abs * core_scaled.iter().map(|&v| v * v).sum::<f64>().sqrt();
+
+    let mut gram = matmul_at_bt(&core_scaled, &core_scaled, r, r, r);
+    let (eigs, u_core) = jacobi_symmetric_eigenpairs(&mut gram, r);
+    let svals: Vec<f64> = eigs.iter().map(|&e| max_abs * e.sqrt()).collect();
+    let s0 = svals.first().copied().unwrap_or(0.0);
+    let cutoff = 1e-9 * s0.max(1e-30);
+    let cap = max_rank.unwrap_or(r).min(r);
+    let keep = svals.iter().take(cap).take_while(|&&s| s > cutoff).count();
+    if keep == 0 {
+        return FactorizedSubspace {
+            frobenius_norm: frob_norm,
+            singular_values: Vec::new(),
+            left_basis: Vec::new(),
+            rank: 0,
+        };
+    }
+
+    let mut u_core_kept = vec![0.0_f64; r * keep];
+    for i in 0..r {
+        for j in 0..keep {
+            u_core_kept[i * keep + j] = u_core[i * r + j];
+        }
+    }
+    let mut left_basis = matmul(&q_b, &u_core_kept, m, r, keep);
+    for j in 0..keep {
+        let mut norm_sq = 0.0_f64;
+        for i in 0..m {
+            let v = left_basis[i * keep + j];
+            norm_sq += v * v;
+        }
+        let norm = norm_sq.sqrt();
+        if norm > 1e-12 {
+            let s_inv = 1.0 / norm;
+            for i in 0..m {
+                left_basis[i * keep + j] *= s_inv;
+            }
+        }
+    }
+
+    FactorizedSubspace {
+        frobenius_norm: frob_norm,
+        singular_values: svals.into_iter().take(keep).collect(),
+        left_basis,
+        rank: keep,
+    }
+}
+
+/// Compute `||U^T (B @ A)||_F^2` for orthonormal `U (m x d)` and factored `B (m x r), A (r x n)`
+/// without materializing `B @ A`.
+pub fn projected_factorized_frob_sq(
+    u_basis: &[f64],
+    d: usize,
+    b: &[f64],
+    r: usize,
+    a: &[f64],
+    m: usize,
+    n: usize,
+) -> f64 {
+    if d == 0 || m == 0 || n == 0 || r == 0 {
+        return 0.0;
+    }
+    let t = matmul_ta_b(u_basis, b, d, m, r);
+    if n >= r {
+        let a_t = transpose(a, r, n);
+        let (_, r_a) = thin_qr(&a_t, n, r);
+        let proj = matmul_at_bt(&t, &r_a, d, r, r);
+        proj.iter().map(|&v| v * v).sum()
+    } else {
+        let proj = matmul(&t, a, d, r, n);
+        proj.iter().map(|&v| v * v).sum()
+    }
+}
+
+/// Compute principal angles and projection overlap between two orthonormal bases
+/// `u1 (m x d1)` and `u2 (m x d2)`.
+pub fn subspace_principal_angles(
+    u1: &[f64],
+    d1: usize,
+    u2: &[f64],
+    d2: usize,
+    m: usize,
+) -> Option<PrincipalAngleSummary> {
+    let rank_compared = d1.min(d2);
+    if rank_compared == 0 || m == 0 {
+        return None;
+    }
+    let cross = matmul_ta_b(u1, u2, d1, m, d2);
+    let svd = top_k_singular_values_dense(&cross, d1, d2, rank_compared);
+    let mut cosines = Vec::with_capacity(rank_compared);
+    for idx in 0..rank_compared {
+        let c = svd
+            .top_singular_values
+            .get(idx)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        cosines.push(c);
+    }
+    let overlap_ratio =
+        (cosines.iter().map(|&c| c * c).sum::<f64>() / (rank_compared as f64)).clamp(0.0, 1.0);
+    let angles_deg: Vec<f64> = cosines.iter().map(|&c| c.acos().to_degrees()).collect();
+    let min_angle_deg = angles_deg.first().copied().unwrap_or(90.0);
+    let max_angle_deg = angles_deg.last().copied().unwrap_or(90.0);
+    let mean_angle_deg = angles_deg.iter().sum::<f64>() / (rank_compared as f64);
+    Some(PrincipalAngleSummary {
+        rank_compared,
+        cosines,
+        overlap_ratio,
+        min_angle_deg,
+        mean_angle_deg,
+        max_angle_deg,
+    })
+}
+
 /// Compute exact SVD summary of `scale * (B @ A)` where `B` is `(m x r)` and `A` is `(r x n)`
 /// without materializing the dense `(m x n)` product when `m >= r && n >= r`.
 pub fn exact_lora_svd(
@@ -762,5 +1024,47 @@ mod tests {
             intruder_dimension_score(&intruder_delta, &base, rows, cols, 2).unwrap();
         assert!(parallel_score < 1e-6, "parallel_score={parallel_score}");
         assert!(intruder_score > 0.99, "intruder_score={intruder_score}");
+    }
+
+    #[test]
+    fn factorized_inner_subspace_and_principal_angles_match_dense() {
+        let m = 24;
+        let n = 18;
+        let r1 = 3;
+        let r2 = 2;
+        let b1 = deterministic_normal_matrix(m, r1);
+        let a1 = deterministic_normal_matrix(r1, n);
+        let b2 = deterministic_normal_matrix(m, r2);
+        let a2 = deterministic_normal_matrix(r2, n);
+
+        let d1 = matmul(&b1, &a1, m, r1, n);
+        let d2 = matmul(&b2, &a2, m, r2, n);
+        let dense_inner: f64 = d1.iter().zip(d2.iter()).map(|(&x, &y)| x * y).sum();
+        let fact_inner = factorized_frobenius_inner(&b1, r1, &a1, &b2, r2, &a2, m, n);
+        assert!(
+            (dense_inner - fact_inner).abs() < 1e-10,
+            "dense={dense_inner} fact={fact_inner}"
+        );
+
+        let sub1 = factorized_left_subspace(&b1, m, r1, &a1, n, None);
+        let dense_frob = frobenius_norm(&d1);
+        assert!((sub1.frobenius_norm - dense_frob).abs() < 1e-10);
+        assert_eq!(sub1.rank, r1);
+
+        // Compute dense ||U1^T D2||_F^2 and compare against factorized projection.
+        let proj_dense = matmul_ta_b(&sub1.left_basis, &d2, sub1.rank, m, n);
+        let proj_dense_sq: f64 = proj_dense.iter().map(|&v| v * v).sum();
+        let proj_fact_sq =
+            projected_factorized_frob_sq(&sub1.left_basis, sub1.rank, &b2, r2, &a2, m, n);
+        assert!(
+            (proj_dense_sq - proj_fact_sq).abs() < 1e-10,
+            "dense={proj_dense_sq} fact={proj_fact_sq}"
+        );
+
+        let self_pa =
+            subspace_principal_angles(&sub1.left_basis, sub1.rank, &sub1.left_basis, sub1.rank, m)
+                .unwrap();
+        assert!((self_pa.overlap_ratio - 1.0).abs() < 1e-10);
+        assert!(self_pa.max_angle_deg < 1e-4);
     }
 }

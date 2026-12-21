@@ -197,3 +197,252 @@ fn cli_diff_report_attest_verify_and_gate_fail() {
     let sum_str = String::from_utf8(sum_out.stdout).unwrap();
     assert!(sum_str.contains("schlieren weight-diff summary [PASS]"));
 }
+
+#[test]
+fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
+    let bin = env!("CARGO_BIN_EXE_schlieren");
+    let dir = tempdir().unwrap();
+
+    // Build 3-round PEFT LoRA chain: r1 = E_{0,0}, r2 = 2*E_{0,0}, r3 = E_{0,0} (last step undoes half).
+    let write_lora = |p: &Path, b0: f32| {
+        fs::create_dir_all(p).unwrap();
+        fs::write(
+            p.join("adapter_config.json"),
+            serde_json::json!({
+                "r": 2,
+                "lora_alpha": 2.0,
+                "use_rslora": false,
+                "base_model_name_or_path": "Qwen/Qwen3-0.6B"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut a = vec![0.0_f32; 2 * 6];
+        a[0] = 1.0;
+        let mut b = vec![0.0_f32; 8 * 2];
+        b[0] = b0;
+        write_f32_st(
+            &p.join("adapter_model.safetensors"),
+            vec![
+                (
+                    "base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight",
+                    vec![2, 6],
+                    a,
+                ),
+                (
+                    "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight",
+                    vec![8, 2],
+                    b,
+                ),
+            ],
+        );
+    };
+    let r1 = dir.path().join("r1");
+    let r2 = dir.path().join("r2");
+    let r3 = dir.path().join("r3");
+    write_lora(&r1, 1.0);
+    write_lora(&r2, 2.0);
+    write_lora(&r3, 1.0);
+
+    let inter_json = dir.path().join("inter.json");
+    let inter_html = dir.path().join("inter.html");
+    let out = Command::new(bin)
+        .args([
+            "interference",
+            "--adapters",
+            r1.to_str().unwrap(),
+            r2.to_str().unwrap(),
+            r3.to_str().unwrap(),
+            "--json",
+            inter_json.to_str().unwrap(),
+            "--html",
+            inter_html.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let irep: serde_json::Value = serde_json::from_slice(&fs::read(&inter_json).unwrap()).unwrap();
+    assert_eq!(irep["schema"], "schlieren-interference-v1");
+    assert!((irep["drift_efficiency"].as_f64().unwrap() - (1.0 / 3.0)).abs() < 1e-6);
+    assert!((irep["pairwise_round_cosine"][0][2].as_f64().unwrap() + 1.0).abs() < 1e-6);
+    let ihtml = fs::read_to_string(&inter_html).unwrap();
+    assert!(ihtml.is_ascii());
+    assert!(ihtml.contains("LoRA Chain Interference Card"));
+    assert!(ihtml.contains("Round-to-Round Interference Cosine Heatmap"));
+
+    // Threshold enforcement exits non-zero (code 2).
+    let fail_inter = Command::new(bin)
+        .args([
+            "interference",
+            "--adapters",
+            r1.to_str().unwrap(),
+            r2.to_str().unwrap(),
+            r3.to_str().unwrap(),
+            "--min-round-cosine",
+            "0.0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(fail_inter.status.code(), Some(2));
+
+    // Native durer-mech-eval-v1 attestation emission and verification.
+    let base = dir.path().join("base");
+    let cand = dir.path().join("cand");
+    fs::create_dir_all(&base).unwrap();
+    fs::create_dir_all(&cand).unwrap();
+    write_f32_st(
+        &base.join("model.safetensors"),
+        vec![(
+            "model.layers.0.self_attn.q_proj.weight",
+            vec![4, 4],
+            vec![0.0_f32; 16],
+        )],
+    );
+    let mut cw = vec![0.0_f32; 16];
+    cw[0] = 0.2;
+    write_f32_st(
+        &cand.join("model.safetensors"),
+        vec![("model.layers.0.self_attn.q_proj.weight", vec![4, 4], cw)],
+    );
+    let diff_json = dir.path().join("diff.json");
+    let sk_path = dir.path().join("mech.sk");
+    let durer_att_path = dir.path().join("durer_mech.json");
+    assert!(
+        Command::new(bin)
+            .args([
+                "diff",
+                base.to_str().unwrap(),
+                cand.to_str().unwrap(),
+                "--json",
+                diff_json.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args(["keygen", "--out", sk_path.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let attest_out = Command::new(bin)
+        .args([
+            "attest",
+            "--report",
+            diff_json.to_str().unwrap(),
+            "--key",
+            sk_path.to_str().unwrap(),
+            "--out",
+            durer_att_path.to_str().unwrap(),
+            "--format",
+            "durer-mech-v1",
+            "--witness-id",
+            "schlieren-v0.5",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        attest_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&attest_out.stderr)
+    );
+    let att_val: serde_json::Value =
+        serde_json::from_slice(&fs::read(&durer_att_path).unwrap()).unwrap();
+    assert_eq!(att_val["schema"], "durer-mech-eval-v1");
+    assert_eq!(att_val["overall_pass"], true);
+    assert_eq!(att_val["signature_hex"].as_str().unwrap().len(), 128);
+    assert_eq!(att_val["verifier_pubkey_hex"].as_str().unwrap().len(), 64);
+
+    // Detached verify (Durer contract) and bound verify (with --report).
+    assert!(
+        Command::new(bin)
+            .args(["verify", "--attestation", durer_att_path.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin)
+            .args([
+                "verify",
+                "--report",
+                diff_json.to_str().unwrap(),
+                "--attestation",
+                durer_att_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Tampering report fails bound verify.
+    fs::write(&diff_json, b"{}").unwrap();
+    assert!(
+        !Command::new(bin)
+            .args([
+                "verify",
+                "--report",
+                diff_json.to_str().unwrap(),
+                "--attestation",
+                durer_att_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // Trajectory with --drift-metrics (TV vs Pinsker KL) and --interference (heatmap).
+    let step2 = dir.path().join("step2");
+    fs::create_dir_all(&step2).unwrap();
+    let mut s2w = vec![0.0_f32; 16];
+    s2w[0] = 0.4;
+    write_f32_st(
+        &step2.join("model.safetensors"),
+        vec![("model.layers.0.self_attn.q_proj.weight", vec![4, 4], s2w)],
+    );
+    let drift_json = dir.path().join("drift.json");
+    fs::write(
+        &drift_json,
+        serde_json::json!({
+            "tv_cap": 0.068,
+            "cumulative_tv_cap": 0.205,
+            "steps": [
+                {"measured_tv": 0.0227, "anchor_kl": 0.070, "round_tv": 0.0227},
+                {"measured_tv": 0.0525, "anchor_kl": 0.253, "round_tv": 0.035}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let traj_html = dir.path().join("traj_tv.html");
+    let traj_out = Command::new(bin)
+        .args([
+            "trajectory",
+            base.to_str().unwrap(),
+            cand.to_str().unwrap(),
+            step2.to_str().unwrap(),
+            "--drift-metrics",
+            drift_json.to_str().unwrap(),
+            "--interference",
+            inter_json.to_str().unwrap(),
+            "--html",
+            traj_html.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        traj_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&traj_out.stderr)
+    );
+    let html = fs::read_to_string(&traj_html).unwrap();
+    assert!(html.is_ascii());
+    assert!(html.contains("Measured Mean TV vs. Pinsker KL Upper Bound"));
+    assert!(html.contains("Round-to-Round Interference Cosine Heatmap"));
+    assert!(html.contains("per-round TV cap 0.068"));
+}

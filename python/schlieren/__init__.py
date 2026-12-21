@@ -11,10 +11,11 @@ from schlieren import _native
 from schlieren.hub import inspect_hf_header
 from schlieren.probes import load_anchor_probes
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "__version__",
+    "analyze_lora_interference",
     "analyze_trajectory",
     "blake3_hex",
     "detect_architecture",
@@ -26,11 +27,14 @@ __all__ = [
     "load_anchor_probes",
     "merge_mechanistic_audit",
     "render_html_card",
+    "render_html_interference_card",
     "render_html_trajectory_card",
     "render_terminal_summary",
     "sign_attestation",
+    "sign_durer_mech_eval_attestation",
     "sign_durer_witness",
     "verify_attestation",
+    "verify_durer_mech_eval_attestation",
     "verify_lora_merge",
 ]
 
@@ -224,3 +228,66 @@ def render_terminal_summary(report: dict[str, Any] | str) -> str:
     """Render a compact ASCII summary table from a `DiffReport`."""
     rep_json = report if isinstance(report, str) else json.dumps(report)
     return _native.render_terminal_summary(rep_json)
+
+
+def analyze_lora_interference(
+    adapters: Sequence[str | Path],
+    *,
+    min_round_cosine: float | None = None,
+    max_undone_share: float | None = None,
+) -> dict[str, Any]:
+    """Analyze exact factorized interference across a chain of compounded PEFT LoRA adapters."""
+    raw = _native.analyze_lora_interference_json(
+        [str(p) for p in adapters],
+        min_round_cosine=min_round_cosine,
+        max_undone_share=max_undone_share,
+    )
+    return json.loads(raw)
+
+
+def render_html_interference_card(report: dict[str, Any] | str) -> str:
+    """Render a zero-CDN interactive HTML5 LoRA Chain Interference Card."""
+    rep_json = report if isinstance(report, str) else json.dumps(report)
+    return _native.render_html_interference_card(rep_json)
+
+
+def sign_durer_mech_eval_attestation(
+    *,
+    signing_key_hex: str,
+    verifier_id: str,
+    base_model_id: str,
+    artifact_digest_hex: str,
+    igs_value: float,
+    cpr: float,
+    max_genuine_delta_norm: float,
+    sneaky_exploits: int,
+    overall_pass: bool,
+) -> dict[str, Any]:
+    """Sign a native `durer-mech-eval-v1` (`ExternalMechAttestation`) JSON object."""
+    raw = _native.sign_durer_mech_eval_attestation_json(
+        signing_key_hex,
+        verifier_id,
+        base_model_id,
+        artifact_digest_hex,
+        igs_value,
+        cpr,
+        max_genuine_delta_norm,
+        sneaky_exploits,
+        overall_pass,
+    )
+    return json.loads(raw)
+
+
+def verify_durer_mech_eval_attestation(
+    attestation: dict[str, Any] | str,
+    *,
+    expected_pubkey_hex: str | None = None,
+) -> bool:
+    """Verify a native `durer-mech-eval-v1` attestation fail-closed."""
+    att_json = attestation if isinstance(attestation, str) else json.dumps(attestation)
+    return bool(
+        _native.verify_durer_mech_eval_attestation_json(
+            att_json,
+            expected_pubkey_hex=expected_pubkey_hex,
+        )
+    )

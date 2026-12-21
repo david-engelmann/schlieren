@@ -5,19 +5,31 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use schlieren_core::{
-    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, MechanisticAuditReport,
-    SchlierenError, all_arch_presets, analyze_trajectory, attach_mechanistic_audit,
-    detect_architecture, diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key,
-    get_arch_preset, inspect_artifact, load_signing_key, save_signing_key_hex,
-    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_lora_merge,
-    verify_mecheval_attestation,
+    DURER_MECH_EVAL_SCHEMA, DiffConfig, DiffReport, DurerMechEvalAttestation, DurerTimescale,
+    InterferenceConfig, InterferenceReport, MECHEVAL_ATTESTATION_SCHEMA, MechEvalAttestation,
+    MechanisticAuditReport, SchlierenError, all_arch_presets, analyze_lora_interference,
+    analyze_trajectory, attach_mechanistic_audit, blake3_hex, detect_architecture,
+    diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key, get_arch_preset,
+    inspect_artifact, load_signing_key, save_signing_key_hex, sign_durer_mech_eval_attestation,
+    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_durer_mech_eval_attestation,
+    verify_lora_merge, verify_mecheval_attestation,
 };
 use schlieren_report::{
-    render_json_report, render_json_trajectory, render_terminal_summary, write_html_diff_card,
-    write_html_trajectory_card,
+    render_json_interference, render_json_report, render_json_trajectory, render_terminal_summary,
+    write_html_diff_card, write_html_interference_card, write_html_trajectory_card,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum AttestFormat {
+    /// Standalone `schlieren-mecheval-v1` attestation (default).
+    #[value(name = "schlieren-mecheval-v1")]
+    SchlierenMechEvalV1,
+    /// Native Durer `durer-mech-eval-v1` (`ExternalMechAttestation`) JSON.
+    #[value(name = "durer-mech-v1")]
+    DurerMechV1,
+}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -109,6 +121,30 @@ enum Commands {
         /// Optional fail-closed floor on min stable rank.
         #[arg(long)]
         min_stable_rank: Option<f64>,
+        /// Optional JSON file supplying per-step `measured_tv`, `anchor_kl`, `round_tv`, and TV caps.
+        #[arg(long)]
+        drift_metrics: Option<PathBuf>,
+        /// Optional `schlieren-interference-v1` JSON report to embed as a round cosine heatmap.
+        #[arg(long)]
+        interference: Option<PathBuf>,
+    },
+    /// Diagnose exact factorized interference across a chain of compounded PEFT LoRA adapters.
+    Interference {
+        /// Ordered sequence of 2+ PEFT LoRA adapter directories `[r1, r2, ...]`.
+        #[arg(long, required = true, num_args = 2..)]
+        adapters: Vec<PathBuf>,
+        /// Optional path to write the canonical `schlieren-interference-v1` JSON report.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Optional path to write the interactive HTML5 LoRA Chain Interference Card.
+        #[arg(long)]
+        html: Option<PathBuf>,
+        /// Optional fail-closed floor on consecutive round-delta cosine `cos(Delta_r, Delta_{r-1})`.
+        #[arg(long)]
+        min_round_cosine: Option<f64>,
+        /// Optional fail-closed ceiling on parent `undone_share`.
+        #[arg(long)]
+        max_undone_share: Option<f64>,
     },
     /// Verify mathematically that a merged checkpoint equals `base + scale * B @ A`.
     VerifyMerge {
@@ -195,13 +231,16 @@ enum Commands {
         /// Optional 64-char BLAKE3 digest hex for `--durer-witness` (defaults to report BLAKE3).
         #[arg(long)]
         artifact_digest_hex: Option<String>,
+        /// Attestation output schema format (`schlieren-mecheval-v1` or `durer-mech-v1`).
+        #[arg(long, value_enum, default_value_t = AttestFormat::SchlierenMechEvalV1)]
+        format: AttestFormat,
     },
-    /// Strictly verify an Ed25519 MechEval attestation against a JSON diff report.
+    /// Strictly verify an Ed25519 MechEval attestation (`schlieren-mecheval-v1` or `durer-mech-eval-v1`).
     Verify {
-        /// Path to a `schlieren-diff-v1` JSON report.
+        /// Path to a `schlieren-diff-v1` JSON report (required for `schlieren-mecheval-v1`; optional digest check for `durer-mech-eval-v1`).
         #[arg(long)]
-        report: PathBuf,
-        /// Path to a `schlieren-mecheval-v1` attestation JSON file.
+        report: Option<PathBuf>,
+        /// Path to a `schlieren-mecheval-v1` or `durer-mech-eval-v1` attestation JSON file.
         #[arg(long)]
         attestation: PathBuf,
         /// Optional pinned 64-char Ed25519 public key hex.
@@ -310,6 +349,8 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             max_spectral_norm,
             max_top1_energy,
             min_stable_rank,
+            drift_metrics,
+            interference,
         } => {
             let cfg = DiffConfig {
                 top_k,
@@ -318,7 +359,45 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 min_stable_rank,
             };
             let refs: Vec<&std::path::Path> = checkpoints.iter().map(PathBuf::as_path).collect();
-            let report = analyze_trajectory(&refs, &cfg)?;
+            let mut report = analyze_trajectory(&refs, &cfg)?;
+            if let Some(dp) = drift_metrics {
+                let raw: serde_json::Value = serde_json::from_slice(&fs::read(&dp)?)?;
+                if let Some(cap) = raw.get("tv_cap").and_then(serde_json::Value::as_f64) {
+                    report.tv_cap = Some(cap);
+                }
+                if let Some(ccap) = raw
+                    .get("cumulative_tv_cap")
+                    .and_then(serde_json::Value::as_f64)
+                {
+                    report.cumulative_tv_cap = Some(ccap);
+                }
+                if let Some(steps_val) = raw.get("steps").and_then(serde_json::Value::as_array) {
+                    for (idx, item) in steps_val.iter().enumerate() {
+                        if let Some(step) = report.steps.get_mut(idx) {
+                            step.measured_tv = item
+                                .get("measured_tv")
+                                .and_then(serde_json::Value::as_f64)
+                                .or(step.measured_tv);
+                            step.anchor_kl = item
+                                .get("anchor_kl")
+                                .and_then(serde_json::Value::as_f64)
+                                .or(step.anchor_kl);
+                            step.round_tv = item
+                                .get("round_tv")
+                                .and_then(serde_json::Value::as_f64)
+                                .or(step.round_tv);
+                        }
+                    }
+                }
+            }
+            if let Some(ip) = interference {
+                let irep: InterferenceReport = serde_json::from_slice(&fs::read(&ip)?)?;
+                let labels = (0..irep.pairwise_round_cosine.len())
+                    .map(|i| format!("R{}", i + 1))
+                    .collect();
+                report.round_interference_matrix = Some(irep.pairwise_round_cosine);
+                report.round_interference_labels = Some(labels);
+            }
             let json_text = render_json_trajectory(&report)?;
             if let Some(ref jp) = json {
                 if let Some(parent) = jp.parent()
@@ -342,6 +421,51 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                         "steps": report.steps.len(),
                         "tortuosity": report.tortuosity,
                         "net_displacement": report.net_displacement,
+                        "json_path": json,
+                        "html_path": html,
+                    }))?
+                );
+            }
+            Ok(report.passed)
+        }
+        Commands::Interference {
+            adapters,
+            json,
+            html,
+            min_round_cosine,
+            max_undone_share,
+        } => {
+            let cfg = InterferenceConfig {
+                min_round_cosine,
+                max_undone_share,
+            };
+            let refs: Vec<&std::path::Path> = adapters.iter().map(PathBuf::as_path).collect();
+            let report = analyze_lora_interference(&refs, &cfg)?;
+            let json_text = render_json_interference(&report)?;
+            if let Some(ref jp) = json {
+                if let Some(parent) = jp.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(jp, json_text.as_bytes())?;
+            }
+            if let Some(ref hp) = html {
+                write_html_interference_card(&report, hp)?;
+            }
+            if json.is_none() {
+                print!("{json_text}");
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "schema": report.schema,
+                        "passed": report.passed,
+                        "adapters": report.adapter_paths.len(),
+                        "module_count": report.module_count,
+                        "drift_efficiency": report.drift_efficiency,
+                        "mean_round_delta_cosine": report.mean_round_delta_cosine,
+                        "min_round_delta_cosine": report.min_round_delta_cosine,
                         "json_path": json,
                         "html_path": html,
                     }))?
@@ -430,80 +554,177 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             timescale,
             base_weight_version,
             artifact_digest_hex,
+            format,
         } => {
             let report_bytes = fs::read(&report)?;
             let parsed_report: DiffReport = serde_json::from_slice(&report_bytes)?;
             let sk = load_signing_key(&key)?;
             let model_name =
                 target_model.unwrap_or_else(|| parsed_report.architecture.model_id.clone());
-            let digests = match artifact {
-                Some(p) => digest_artifact_path(&p)?,
-                None => BTreeMap::new(),
-            };
-            let att = sign_mecheval_attestation(
-                &report_bytes,
-                &parsed_report.schema,
-                parsed_report.gate.passed,
-                &model_name,
-                &witness_id,
-                digests,
-                &sk,
-            );
             if let Some(parent) = out.parent()
                 && !parent.as_os_str().is_empty()
             {
                 fs::create_dir_all(parent)?;
             }
-            let mut att_json = serde_json::to_string_pretty(&att)?;
-            att_json.push('\n');
-            fs::write(&out, att_json.as_bytes())?;
+            match format {
+                AttestFormat::DurerMechV1 => {
+                    let mech = parsed_report.mechanistic.as_ref();
+                    let igs_value = mech
+                        .and_then(|m| m.fisher_rao_igs.as_ref())
+                        .map_or(0.0, |i| i.igs_value);
+                    let cpr = mech
+                        .and_then(|m| m.eap_ig.as_ref())
+                        .map_or(1.0, |e| e.circuit_performance_ratio);
+                    let max_genuine_delta_norm = mech
+                        .and_then(|m| m.delta_crosscoder.as_ref())
+                        .map_or(0.0, |c| c.decoupled_novel_ratio);
+                    let sneaky_exploits =
+                        mech.and_then(|m| m.pvg_redteam.as_ref()).map_or(0, |p| {
+                            (p.sneaky_prover_bypass_rate * (p.num_rollouts as f64))
+                                .round()
+                                .max(0.0) as usize
+                        });
+                    let digest_hex =
+                        artifact_digest_hex.unwrap_or_else(|| blake3_hex(&report_bytes));
+                    let att = sign_durer_mech_eval_attestation(
+                        &sk,
+                        &witness_id,
+                        &model_name,
+                        &digest_hex,
+                        igs_value,
+                        cpr,
+                        max_genuine_delta_norm,
+                        sneaky_exploits,
+                        parsed_report.gate.passed,
+                    )?;
+                    let mut att_json = serde_json::to_string_pretty(&att)?;
+                    att_json.push('\n');
+                    fs::write(&out, att_json.as_bytes())?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "schema": att.schema,
+                            "attestation_path": out,
+                            "artifact_digest_hex": att.artifact_digest_hex,
+                            "verifier_pubkey_hex": att.verifier_pubkey_hex,
+                            "overall_pass": att.overall_pass,
+                        }))?
+                    );
+                    Ok(true)
+                }
+                AttestFormat::SchlierenMechEvalV1 => {
+                    let digests = match artifact {
+                        Some(p) => digest_artifact_path(&p)?,
+                        None => BTreeMap::new(),
+                    };
+                    let att = sign_mecheval_attestation(
+                        &report_bytes,
+                        &parsed_report.schema,
+                        parsed_report.gate.passed,
+                        &model_name,
+                        &witness_id,
+                        digests,
+                        &sk,
+                    );
+                    let mut att_json = serde_json::to_string_pretty(&att)?;
+                    att_json.push('\n');
+                    fs::write(&out, att_json.as_bytes())?;
 
-            let durer_payload = if durer_witness {
-                let ts = DurerTimescale::parse(&timescale)?;
-                let dg = artifact_digest_hex.unwrap_or_else(|| att.report_blake3_hex.clone());
-                Some(sign_durer_mecheval_witness(
-                    &witness_id,
-                    &sk,
-                    ts,
-                    &model_name,
-                    base_weight_version,
-                    &dg,
-                )?)
-            } else {
-                None
-            };
+                    let durer_payload = if durer_witness {
+                        let ts = DurerTimescale::parse(&timescale)?;
+                        let dg =
+                            artifact_digest_hex.unwrap_or_else(|| att.report_blake3_hex.clone());
+                        Some(sign_durer_mecheval_witness(
+                            &witness_id,
+                            &sk,
+                            ts,
+                            &model_name,
+                            base_weight_version,
+                            &dg,
+                        )?)
+                    } else {
+                        None
+                    };
 
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "attestation_path": out,
-                    "report_blake3_hex": att.report_blake3_hex,
-                    "pubkey_hex": att.pubkey_hex,
-                    "gate_passed": att.gate_passed,
-                    "durer_witness": durer_payload,
-                }))?
-            );
-            Ok(true)
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "schema": att.schema,
+                            "attestation_path": out,
+                            "report_blake3_hex": att.report_blake3_hex,
+                            "pubkey_hex": att.pubkey_hex,
+                            "gate_passed": att.gate_passed,
+                            "durer_witness": durer_payload,
+                        }))?
+                    );
+                    Ok(true)
+                }
+            }
         }
         Commands::Verify {
             report,
             attestation,
             pubkey_hex,
         } => {
-            let report_bytes = fs::read(&report)?;
-            let att: MechEvalAttestation = serde_json::from_slice(&fs::read(&attestation)?)?;
-            verify_mecheval_attestation(&report_bytes, &att, pubkey_hex.as_deref())?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "verified": true,
-                    "witness_id": att.witness_id,
-                    "pubkey_hex": att.pubkey_hex,
-                    "report_blake3_hex": att.report_blake3_hex,
-                    "gate_passed": att.gate_passed,
-                }))?
-            );
-            Ok(true)
+            let att_bytes = fs::read(&attestation)?;
+            let raw_val: serde_json::Value = serde_json::from_slice(&att_bytes)?;
+            let schema = raw_val
+                .get("schema")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            match schema {
+                DURER_MECH_EVAL_SCHEMA => {
+                    let att: DurerMechEvalAttestation = serde_json::from_slice(&att_bytes)?;
+                    verify_durer_mech_eval_attestation(&att, pubkey_hex.as_deref())?;
+                    if let Some(rp) = report {
+                        let actual_digest = blake3_hex(&fs::read(&rp)?);
+                        if actual_digest != att.artifact_digest_hex {
+                            return Err(SchlierenError::InvalidDigest(format!(
+                                "report BLAKE3 mismatch: expected {}, got {actual_digest}",
+                                att.artifact_digest_hex
+                            )));
+                        }
+                    }
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "verified": true,
+                            "schema": att.schema,
+                            "verifier_id": att.verifier_id,
+                            "verifier_pubkey_hex": att.verifier_pubkey_hex,
+                            "artifact_digest_hex": att.artifact_digest_hex,
+                            "overall_pass": att.overall_pass,
+                        }))?
+                    );
+                    Ok(true)
+                }
+                MECHEVAL_ATTESTATION_SCHEMA => {
+                    let rp = report.ok_or_else(|| {
+                        SchlierenError::InvalidInput(
+                            "--report is required to verify schlieren-mecheval-v1 attestations"
+                                .to_string(),
+                        )
+                    })?;
+                    let report_bytes = fs::read(&rp)?;
+                    let att: MechEvalAttestation = serde_json::from_slice(&att_bytes)?;
+                    verify_mecheval_attestation(&report_bytes, &att, pubkey_hex.as_deref())?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "verified": true,
+                            "schema": att.schema,
+                            "witness_id": att.witness_id,
+                            "pubkey_hex": att.pubkey_hex,
+                            "report_blake3_hex": att.report_blake3_hex,
+                            "gate_passed": att.gate_passed,
+                        }))?
+                    );
+                    Ok(true)
+                }
+                other => Err(SchlierenError::InvalidSignature(format!(
+                    "unsupported attestation schema '{other}'"
+                ))),
+            }
         }
         Commands::Arch { config, model } => {
             if let Some(cfg_path) = config {

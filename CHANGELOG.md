@@ -2,6 +2,13 @@
 
 All notable changes to `schlieren` are documented in this file.
 
+## [0.5.0] - 2026-12-21
+
+### Added
+- **Multi-Round PEFT LoRA Chain Interference Diagnostics (`interference`)**: Factorized low-rank diagnostics (`analyze_lora_interference`, `schlieren interference --adapters <r1> <r2> ...`) computing exact pairwise round-delta cosine similarity `cos(Delta_r, Delta_{r-1})`, Durer `round_interference` parity (`parent_cosine`, `undone_share`, `output_overlap`, `chance_overlap`, `update_to_parent_norm`), per-layer cumulative and incremental Frobenius drift, principal-angle / subspace-overlap summaries, cumulative vs. path-length drift efficiency, and interactive HTML5 LoRA Chain Interference Cards without materializing dense matrices unnecessarily.
+- **Native `durer-mech-eval-v1` Attestation Emission (`--format durer-mech-v1`)**: Ed25519 signing and fail-closed verification (`DurerMechEvalAttestation`, `sign_durer_mech_eval_attestation`, `verify_durer_mech_eval_attestation`) matching Durer's `ExternalMechAttestation` schema, alphabetical 9-decimal canonical JSON digest, and `DURER-MECH-EVAL-V1\0` signing domain separator bit-for-bit. `schlieren verify` auto-detects both `schlieren-mecheval-v1` and `durer-mech-eval-v1` schemas.
+- **Measured TV vs. Pinsker KL Panel & Interference Heatmap in Trajectory Cards**: Extended `TrajectoryReport` / `TrajectoryStepMetric` with optional `measured_tv`, `anchor_kl`, `round_tv`, `tv_cap`, `cumulative_tv_cap`, and `round_interference_matrix` fields (plus CLI `--drift-metrics` and `--interference` flags), rendering an inline SVG comparison chart of measured mean TV vs. Pinsker upper bound `sqrt(KL / 2)` (surfacing the 7-8x looseness gap observed in Durer's compounding runs) and a diverging round-to-round interference cosine heatmap/table.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

@@ -15,6 +15,7 @@ pub mod diff;
 pub mod dtype;
 pub mod error;
 pub mod gguf_io;
+pub mod interference;
 pub mod linalg;
 pub mod safetensors_io;
 pub mod trajectory;
@@ -24,12 +25,14 @@ pub use arch::{
     parse_layer_and_module,
 };
 pub use attestation::{
-    DURER_COMMIT_DOMAIN_SEP, DurerTimescale, DurerWitnessAttestation, MECHEVAL_ATTESTATION_SCHEMA,
+    DURER_COMMIT_DOMAIN_SEP, DURER_MECH_EVAL_DOMAIN_SEP, DURER_MECH_EVAL_SCHEMA,
+    DurerMechEvalAttestation, DurerTimescale, DurerWitnessAttestation, MECHEVAL_ATTESTATION_SCHEMA,
     MechEvalAttestation, SCHLIEREN_MECHEVAL_DOMAIN_SEP, canonical_durer_commit_message,
-    canonical_mecheval_message, enforce_keyfile_permissions, generate_ed25519_signing_key,
-    load_signing_key, parse_signing_key_hex, save_signing_key_hex, sign_durer_mecheval_witness,
-    sign_hex, sign_mecheval_attestation, validate_hex_32, verify_durer_mecheval_witness,
-    verify_hex, verify_mecheval_attestation,
+    canonical_durer_mech_eval_message, canonical_mecheval_message, enforce_keyfile_permissions,
+    generate_ed25519_signing_key, load_signing_key, parse_signing_key_hex, save_signing_key_hex,
+    sign_durer_mech_eval_attestation, sign_durer_mecheval_witness, sign_hex,
+    sign_mecheval_attestation, validate_hex_32, verify_durer_mech_eval_attestation,
+    verify_durer_mecheval_witness, verify_hex, verify_mecheval_attestation,
 };
 pub use diff::{
     ContrastiveLogitResult, DIFF_REPORT_SCHEMA, DeltaCrosscoderResult, DiffConfig, DiffReport,
@@ -43,10 +46,16 @@ pub use diff::{
 pub use dtype::{bf16_to_f64, decode_tensor_f64, f8_e4m3_to_f64, f8_e5m2_to_f64, f16_to_f64};
 pub use error::SchlierenError;
 pub use gguf_io::{GgmlType, GgufFile, GgufMetadata, GgufTensorInfo, decode_gguf_bytes};
+pub use interference::{
+    INTERFERENCE_REPORT_SCHEMA, InterferenceConfig, InterferenceReport, ModuleInterferenceMetric,
+    RoundTransitionMetric, analyze_lora_interference,
+};
 pub use linalg::{
-    SvdSummary, bilinear_qk_gram_drift, cosine_similarity, exact_lora_svd, frobenius_norm,
-    intruder_dimension_score, intruder_dimension_score_from_u, jacobi_symmetric_eigenpairs,
-    jacobi_symmetric_eigenvalues, orthogonal_gram_drift, thin_qr, top_k_singular_values_dense,
+    FactorizedSubspace, PrincipalAngleSummary, SvdSummary, bilinear_qk_gram_drift,
+    cosine_similarity, exact_lora_svd, factorized_frobenius_inner, factorized_left_subspace,
+    frobenius_norm, intruder_dimension_score, intruder_dimension_score_from_u,
+    jacobi_symmetric_eigenpairs, jacobi_symmetric_eigenvalues, orthogonal_gram_drift,
+    projected_factorized_frob_sq, subspace_principal_angles, thin_qr, top_k_singular_values_dense,
     top_left_singular_vector, top_left_singular_vector_lora,
 };
 pub use safetensors_io::{

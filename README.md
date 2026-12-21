@@ -17,7 +17,8 @@ Named after Schlieren optical imaging, which makes invisible density and refract
 1. **Zero-Copy Parallel Rust Safetensors & GGUF Geometry (`schlieren-core`, `schlieren`)**:
    - Memory-mapped (`memmap2`) single-file, sharded (`model.safetensors.index.json`), **GGUF v2/v3** (`F32`, `F16`, `BF16`, `Q4_0`, `Q8_0`), PEFT LoRA / `rsLoRA`, `DoRA` (`lora_magnitude_vector`), and `TinyLoRA` loading on CPU with parallel `std::thread::scope` diffing and fail-closed `NaN`/`Inf` rejection across `F64`, `F32`, `F16`, `BF16`, `F8_E4M3`, and `F8_E5M2`.
    - Layerwise Frobenius (`||dW||_F`) and spectral operator norms (`||dW||_2`), multi-rank SVD (`r = 1, 2, 3`), top-k singular energy ratios, stable rank (`||dW||_F^2 / ||dW||_2^2`), cosine similarity, and **Shuttleworth Intruder Dimension orthogonality scores** against the pre-trained top singular subspace.
-   - **Multi-Step Trajectory Analysis (`schlieren trajectory`)**: Streaming path-length, net displacement, path tortuosity, step-to-step cosine alignment, and per-layer cumulative drift curves across `[base, step_1, ..., step_N]`.
+   - **Multi-Step Trajectory Analysis (`schlieren trajectory`)**: Streaming path-length, net displacement, path tortuosity, step-to-step cosine alignment, and per-layer cumulative drift curves across `[base, step_1, ..., step_N]`, with optional `--drift-metrics` (measured mean TV vs. Pinsker KL upper bound `sqrt(KL / 2)`) and `--interference` cosine heatmap overlays.
+   - **Multi-Round LoRA Chain Interference Diagnostics (`schlieren interference`)**: Exact factorized pairwise round-delta cosine `cos(Delta_r, Delta_{r-1})`, Durer `round_interference` parity (`parent_cosine`, `undone_share`, `output_overlap`, `chance_overlap`), principal-angle / subspace-overlap summaries, per-layer Frobenius drift, and cumulative vs. path-length drift efficiency across compounded PEFT LoRA adapters without dense matrix materialization.
    - **LoRA Merge Correctness Verifier (`schlieren verify-merge`)**: Elementwise verification of `W_merged == W_base + scale * B @ A` plus zero-drift checks on unadapted tensors.
    - Exact factorized LoRA SVD via thin QR + Jacobi eigendecomposition without materializing dense `B @ A` matrices.
    - Architecture-aware `GMT-Hybrid` symmetry invariants:
@@ -35,7 +36,7 @@ Named after Schlieren optical imaging, which makes invisible density and refract
    - **Linear CKA Representation Drift**: Per-layer Linear CKA & principal-angle subspace similarity (`run_representation_drift`, rendered inline in Model Diff Cards).
    - **Built-in OOD Probe Pack & Turnkey CLI**: `python -m schlieren gpu-audit` + zero-download remote HuggingFace Hub HTTP `Range` header inspection (`python -m schlieren hub-inspect`).
 3. **Interactive HTML5 Model Diff & Trajectory Cards + Ed25519 Attestations (`schlieren-report`)**:
-   - Single-file, zero-CDN HTML5 dashboards with inline SVG charts (layer norms, stable rank, Fisher-Rao IGS, Linear CKA, multi-step trajectory tortuosity), `GMT-Hybrid` + MoE + DoRA + mechanistic audit panels, filterable/sortable tensor tables (including Intruder Score), embedded JSON export, ASCII `--summary` terminal view, and Ed25519 `MechEval` badges (`schlieren-mecheval-v1` + optional `DURER-COMMIT-V1` witness compatibility).
+   - Single-file, zero-CDN HTML5 dashboards with inline SVG charts (layer norms, stable rank, Fisher-Rao IGS, Linear CKA, multi-step trajectory tortuosity, measured TV vs. Pinsker `sqrt(KL / 2)` gap, and round-to-round interference cosine heatmaps), `GMT-Hybrid` + MoE + DoRA + mechanistic audit panels, filterable/sortable tensor tables (including Intruder Score), embedded JSON export, ASCII `--summary` terminal view, and Ed25519 `MechEval` badges (`schlieren-mecheval-v1`, native `durer-mech-eval-v1` via `--format durer-mech-v1`, and optional `DURER-COMMIT-V1` witness compatibility).
 
 ## Installation
 
@@ -66,8 +67,11 @@ python -m schlieren hub-inspect Qwen/Qwen3-8B
 # Diff two checkpoints (safetensors or GGUF) or LoRA/rsLoRA/DoRA adapter -> JSON + HTML5 card + summary
 schlieren diff ./base_model ./candidate_or_lora --json diff.json --html card.html --summary
 
-# Analyze multi-step post-training trajectory & path tortuosity -> JSON + HTML5 trajectory card
-schlieren trajectory ./base ./step_1 ./step_2 --json traj.json --html trajectory.html
+# Analyze multi-step post-training trajectory, TV vs. Pinsker KL gap, & cosine heatmap
+schlieren trajectory ./base ./step_1 ./step_2 --drift-metrics drift.json --interference inter.json --json traj.json --html trajectory.html
+
+# Diagnose exact factorized interference across a compounded PEFT LoRA adapter chain
+schlieren interference --adapters ./round_1 ./round_2 ./round_3 --json inter.json --html interference.html
 
 # Verify LoRA merge exactness (W_merged == W_base + scale * B @ A)
 schlieren verify-merge --base ./base --adapter ./lora --merged ./merged_model
@@ -75,10 +79,12 @@ schlieren verify-merge --base ./base --adapter ./lora --merged ./merged_model
 # Turnkey GPU / Colab audit (Rust geometry + K-FAC Fisher-Rao IGS + Causal EAP-IG + HTML5 + Ed25519)
 python -m schlieren gpu-audit ./base_model ./candidate_model --html card.html --attest-key mecheval.sk
 
-# Ed25519 MechEval attestation & verification
+# Ed25519 MechEval attestation & verification (schlieren-mecheval-v1 or native durer-mech-eval-v1)
 schlieren keygen --out mecheval.sk
 schlieren attest --report diff.json --key mecheval.sk --out attestation.json
+schlieren attest --report diff.json --key mecheval.sk --format durer-mech-v1 --out durer_mech.json
 schlieren verify --report diff.json --attestation attestation.json
+schlieren verify --attestation durer_mech.json
 ```
 
 ### GitHub Action

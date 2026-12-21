@@ -4,16 +4,17 @@ use std::path::{Path, PathBuf};
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use pyo3::prelude::*;
 use schlieren_core::{
-    DiffConfig, DiffReport, DurerTimescale, MechEvalAttestation, MechanisticAuditReport,
-    SchlierenError, TrajectoryReport, all_arch_presets, analyze_trajectory,
+    DiffConfig, DiffReport, DurerMechEvalAttestation, DurerTimescale, InterferenceConfig,
+    InterferenceReport, MechEvalAttestation, MechanisticAuditReport, SchlierenError,
+    TrajectoryReport, all_arch_presets, analyze_lora_interference, analyze_trajectory,
     attach_mechanistic_audit, blake3_hex, detect_architecture, diff_checkpoints,
     generate_ed25519_signing_key, inspect_artifact, parse_signing_key_hex,
-    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_lora_merge,
-    verify_mecheval_attestation,
+    sign_durer_mech_eval_attestation, sign_durer_mecheval_witness, sign_mecheval_attestation,
+    verify_durer_mech_eval_attestation, verify_lora_merge, verify_mecheval_attestation,
 };
 use schlieren_report::{
-    render_html_diff_card, render_html_trajectory_card, render_json_report, render_json_trajectory,
-    render_terminal_summary,
+    render_html_diff_card, render_html_interference_card, render_html_trajectory_card,
+    render_json_interference, render_json_report, render_json_trajectory, render_terminal_summary,
 };
 
 fn map_err(err: SchlierenError) -> PyErr {
@@ -247,6 +248,82 @@ fn py_verify_lora_merge_json(
 }
 
 #[pyfunction]
+#[pyo3(
+    name = "analyze_lora_interference_json",
+    signature = (adapters, min_round_cosine=None, max_undone_share=None)
+)]
+fn py_analyze_lora_interference_json(
+    adapters: Vec<String>,
+    min_round_cosine: Option<f64>,
+    max_undone_share: Option<f64>,
+) -> PyResult<String> {
+    let cfg = InterferenceConfig {
+        min_round_cosine,
+        max_undone_share,
+    };
+    let paths: Vec<PathBuf> = adapters.into_iter().map(PathBuf::from).collect();
+    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let rep = analyze_lora_interference(&refs, &cfg).map_err(map_err)?;
+    render_json_interference(&rep).map_err(map_err)
+}
+
+#[pyfunction]
+#[pyo3(name = "render_html_interference_card")]
+fn py_render_html_interference_card(interference_json: &str) -> PyResult<String> {
+    let rep: InterferenceReport = serde_json::from_str(interference_json)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(render_html_interference_card(&rep))
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "sign_durer_mech_eval_attestation_json",
+    signature = (sk_hex, verifier_id, base_model_id, artifact_digest_hex, igs_value, cpr, max_genuine_delta_norm, sneaky_exploits, overall_pass)
+)]
+#[allow(clippy::too_many_arguments)]
+fn py_sign_durer_mech_eval_attestation_json(
+    sk_hex: &str,
+    verifier_id: &str,
+    base_model_id: &str,
+    artifact_digest_hex: &str,
+    igs_value: f64,
+    cpr: f64,
+    max_genuine_delta_norm: f64,
+    sneaky_exploits: usize,
+    overall_pass: bool,
+) -> PyResult<String> {
+    let sk = parse_signing_key_hex(sk_hex).map_err(map_err)?;
+    let att = sign_durer_mech_eval_attestation(
+        &sk,
+        verifier_id,
+        base_model_id,
+        artifact_digest_hex,
+        igs_value,
+        cpr,
+        max_genuine_delta_norm,
+        sneaky_exploits,
+        overall_pass,
+    )
+    .map_err(map_err)?;
+    serde_json::to_string_pretty(&att).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "verify_durer_mech_eval_attestation_json",
+    signature = (attestation_json, expected_pubkey_hex=None)
+)]
+fn py_verify_durer_mech_eval_attestation_json(
+    attestation_json: &str,
+    expected_pubkey_hex: Option<&str>,
+) -> PyResult<bool> {
+    let att: DurerMechEvalAttestation =
+        serde_json::from_str(attestation_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    verify_durer_mech_eval_attestation(&att, expected_pubkey_hex).map_err(map_err)?;
+    Ok(true)
+}
+
+#[pyfunction]
 #[pyo3(name = "render_terminal_summary")]
 fn py_render_terminal_summary(report_json: &str) -> PyResult<String> {
     let report: DiffReport =
@@ -270,6 +347,16 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_analyze_trajectory_json, m)?)?;
     m.add_function(wrap_pyfunction!(py_render_html_trajectory_card, m)?)?;
     m.add_function(wrap_pyfunction!(py_verify_lora_merge_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_analyze_lora_interference_json, m)?)?;
+    m.add_function(wrap_pyfunction!(py_render_html_interference_card, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        py_sign_durer_mech_eval_attestation_json,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        py_verify_durer_mech_eval_attestation_json,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(py_render_terminal_summary, m)?)?;
     Ok(())
 }

@@ -183,3 +183,67 @@ def test_trajectory_verify_merge_and_terminal_summary(tmp_path: Path) -> None:
     vm = schlieren.verify_lora_merge(base, lora, merged, tolerance=1e-5)
     assert vm["passed"] is True
     assert vm["max_abs_error"] < 1e-6
+
+
+def test_interference_and_durer_mech_eval_v1_roundtrip(tmp_path: Path) -> None:
+    def _write_lora(path: Path, b0: float) -> None:
+        path.mkdir()
+        (path / "adapter_config.json").write_text(
+            json.dumps(
+                {
+                    "r": 2,
+                    "lora_alpha": 2.0,
+                    "use_rslora": False,
+                    "base_model_name_or_path": "Qwen/Qwen3-0.6B",
+                }
+            ),
+            encoding="utf-8",
+        )
+        a = [0.0] * (2 * 6)
+        a[0] = 1.0
+        b = [0.0] * (8 * 2)
+        b[0] = b0
+        _write_f32_safetensors(
+            path / "adapter_model.safetensors",
+            {
+                "base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight": ([2, 6], a),
+                "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight": ([8, 2], b),
+            },
+        )
+
+    r1 = tmp_path / "r1"
+    r2 = tmp_path / "r2"
+    r3 = tmp_path / "r3"
+    _write_lora(r1, 1.0)
+    _write_lora(r2, 2.0)
+    _write_lora(r3, 1.0)
+
+    inter = schlieren.analyze_lora_interference([r1, r2, r3])
+    assert inter["schema"] == "schlieren-interference-v1"
+    assert abs(inter["drift_efficiency"] - (1.0 / 3.0)) < 1e-6
+    assert abs(inter["pairwise_round_cosine"][0][2] + 1.0) < 1e-6
+    ihtml = schlieren.render_html_interference_card(inter)
+    assert ihtml.isascii()
+    assert "LoRA Chain Interference Card" in ihtml
+
+    sk_hex, pk_hex = schlieren.generate_keypair()
+    digest = schlieren.blake3_hex(b"durer-mech-eval-artifact")
+    durer_att = schlieren.sign_durer_mech_eval_attestation(
+        signing_key_hex=sk_hex,
+        verifier_id="schlieren-v0.5",
+        base_model_id="Qwen/Qwen3-0.6B",
+        artifact_digest_hex=digest,
+        igs_value=0.012,
+        cpr=0.99,
+        max_genuine_delta_norm=0.42,
+        sneaky_exploits=0,
+        overall_pass=True,
+    )
+    assert durer_att["schema"] == "durer-mech-eval-v1"
+    assert (
+        schlieren.verify_durer_mech_eval_attestation(durer_att, expected_pubkey_hex=pk_hex) is True
+    )
+    tampered = dict(durer_att)
+    tampered["igs_value"] = 0.001
+    with pytest.raises(ValueError):
+        schlieren.verify_durer_mech_eval_attestation(tampered, expected_pubkey_hex=pk_hex)
