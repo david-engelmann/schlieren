@@ -1113,7 +1113,7 @@ fn render_tv_vs_pinsker_panel(report: &TrajectoryReport) -> String {
     let width = 760.0_f64;
     let height = 250.0_f64;
     let pad_l = 58.0_f64;
-    let pad_r = 42.0_f64;
+    let pad_r = 48.0_f64;
     let pad_t = 28.0_f64;
     let pad_b = 36.0_f64;
     let plot_w = width - pad_l - pad_r;
@@ -1207,14 +1207,10 @@ fn render_tv_vs_pinsker_panel(report: &TrajectoryReport) -> String {
             );
             if let Some(r) = ratio {
                 let mid_y = ((yp + yt) * 0.5).clamp(pad_t + 10.0, pad_t + plot_h - 8.0);
-                let (lx, anchor) = if i + 1 == n && n > 1 {
-                    (x - 6.0, "end")
-                } else {
-                    (x + 6.0, "start")
-                };
                 let _ = write!(
                     ratio_labels,
-                    "<text x=\"{lx:.1}\" y=\"{mid_y:.1}\" text-anchor=\"{anchor}\" fill=\"#fde68a\" font-size=\"10\" font-weight=\"600\">{r:.1}x</text>",
+                    "<text x=\"{:.1}\" y=\"{mid_y:.1}\" text-anchor=\"start\" fill=\"#fde68a\" font-size=\"10\" font-weight=\"600\">{r:.1}x</text>",
+                    x + 6.0
                 );
             }
         }
