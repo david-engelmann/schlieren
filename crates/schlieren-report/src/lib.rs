@@ -956,7 +956,7 @@ fn render_trajectory_norm_svg(report: &TrajectoryReport) -> String {
     let height = 240.0_f64;
     let pad_l = 56.0_f64;
     let pad_r = 18.0_f64;
-    let pad_t = 20.0_f64;
+    let pad_t = 30.0_f64;
     let pad_b = 34.0_f64;
     let plot_w = width - pad_l - pad_r;
     let plot_h = height - pad_t - pad_b;
@@ -1010,7 +1010,7 @@ fn render_trajectory_norm_svg(report: &TrajectoryReport) -> String {
         <polyline fill=\"none\" stroke=\"#22d3ee\" stroke-width=\"2.2\" points=\"{cum_pts}\"/>\
         <polyline fill=\"none\" stroke=\"#a855f7\" stroke-width=\"2\" stroke-dasharray=\"5 3\" points=\"{step_pts}\"/>\
         {dots}{labels}\
-        <text x=\"{x_end:.1}\" y=\"16\" text-anchor=\"end\" fill=\"#94a3b8\" font-size=\"10\">cyan=cumulative ||dW||_F  purple=step ||dW_t||_F</text>\
+        <text x=\"{x_end:.1}\" y=\"15\" text-anchor=\"end\" fill=\"#94a3b8\" font-size=\"10\">cyan=cumulative ||dW||_F  purple=step ||dW_t||_F</text>\
         </svg>",
         y_base = pad_t + plot_h,
         x_end = width - pad_r,
@@ -1026,7 +1026,7 @@ fn render_trajectory_layers_svg(report: &TrajectoryReport) -> String {
     let height = 240.0_f64;
     let pad_l = 56.0_f64;
     let pad_r = 18.0_f64;
-    let pad_t = 20.0_f64;
+    let pad_t = 30.0_f64;
     let pad_b = 34.0_f64;
     let plot_w = width - pad_l - pad_r;
     let plot_h = height - pad_t - pad_b;
@@ -1113,7 +1113,7 @@ fn render_tv_vs_pinsker_panel(report: &TrajectoryReport) -> String {
     let width = 760.0_f64;
     let height = 250.0_f64;
     let pad_l = 58.0_f64;
-    let pad_r = 24.0_f64;
+    let pad_r = 42.0_f64;
     let pad_t = 28.0_f64;
     let pad_b = 36.0_f64;
     let plot_w = width - pad_l - pad_r;
@@ -1207,10 +1207,14 @@ fn render_tv_vs_pinsker_panel(report: &TrajectoryReport) -> String {
             );
             if let Some(r) = ratio {
                 let mid_y = ((yp + yt) * 0.5).clamp(pad_t + 10.0, pad_t + plot_h - 8.0);
+                let (lx, anchor) = if i + 1 == n && n > 1 {
+                    (x - 6.0, "end")
+                } else {
+                    (x + 6.0, "start")
+                };
                 let _ = write!(
                     ratio_labels,
-                    "<text x=\"{:.1}\" y=\"{mid_y:.1}\" fill=\"#fde68a\" font-size=\"10\" font-weight=\"600\">{r:.1}x</text>",
-                    x + 6.0
+                    "<text x=\"{lx:.1}\" y=\"{mid_y:.1}\" text-anchor=\"{anchor}\" fill=\"#fde68a\" font-size=\"10\" font-weight=\"600\">{r:.1}x</text>",
                 );
             }
         }
@@ -1304,7 +1308,7 @@ fn render_tv_vs_pinsker_panel(report: &TrajectoryReport) -> String {
         <text x=\"{x_end:.1}\" y=\"16\" text-anchor=\"end\" fill=\"#cbd5e1\" font-size=\"10\">amber dashed=Pinsker sqrt(KL/2)  green=measured TV  cyan=round TV</text>\
         </svg>\
         <div class=\"table-wrap\" style=\"margin-top:10px\"><table><thead><tr>\
-          <th>Step</th><th>Anchor KL (nats)</th><th>Pinsker sqrt(KL/2)</th><th>Measured Mean TV</th><th>Round TV</th><th>Pinsker / TV</th>\
+          <th>Step</th><th class=\"num\">Anchor KL (nats)</th><th class=\"num\">Pinsker sqrt(KL/2)</th><th class=\"num\">Measured Mean TV</th><th class=\"num\">Round TV</th><th class=\"num\">Pinsker / TV</th>\
         </tr></thead><tbody>{table_rows}</tbody></table></div>\
         </div>",
         y_top = pad_t + 9.0,
@@ -1319,9 +1323,10 @@ fn render_interference_heatmap_svg(matrix: &[Vec<f64>], labels: &[String]) -> St
     let label_pad = 72.0_f64;
     let pad_r = 24.0_f64;
     let pad_t = 34.0_f64;
-    let pad_b = 20.0_f64;
+    let pad_b = 28.0_f64;
     let cell = (320.0 / (n as f64)).clamp(36.0, 68.0);
-    let width = label_pad + (n as f64) * cell + pad_r;
+    let grid_w = (n as f64) * cell;
+    let width = (label_pad + grid_w + pad_r).max(400.0);
     let height = pad_t + (n as f64) * cell + pad_b;
 
     let mut body = String::new();
@@ -1366,10 +1371,11 @@ fn render_interference_heatmap_svg(matrix: &[Vec<f64>], labels: &[String]) -> St
         "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" style=\"max-width:{:.0}px\" role=\"img\" aria-label=\"Round-to-Round Interference Cosine Heatmap\">\
         <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
         {body}\
-        <text x=\"{label_pad:.1}\" y=\"{:.1}\" fill=\"#94a3b8\" font-size=\"10\">rose=-1.0 (undoing)  slate=0.0 (orthogonal)  emerald=+1.0 (constructive)</text>\
+        <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"10\">rose=-1.0 (undoing) | slate=0.0 (orthogonal) | emerald=+1.0 (constructive)</text>\
         </svg>",
         width.max(460.0),
-        height - 6.0,
+        width * 0.5,
+        height - 8.0,
     )
 }
 
@@ -1609,7 +1615,7 @@ fn render_interference_layer_curves_svg(report: &InterferenceReport) -> String {
     let height = 220.0_f64;
     let pad_l = 56.0_f64;
     let pad_r = 18.0_f64;
-    let pad_t = 20.0_f64;
+    let pad_t = 30.0_f64;
     let pad_b = 34.0_f64;
     let plot_w = width - pad_l - pad_r;
     let plot_h = height - pad_t - pad_b;
