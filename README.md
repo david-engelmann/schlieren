@@ -5,7 +5,7 @@
 <h1 align="center">schlieren</h1>
 
 <p align="center">
-  <strong>Make invisible post-training weight drift, intruder dimensions, and multi-round LoRA interference visible.</strong>
+  <strong>Make invisible post-training weight drift, intruder dimensions, TV-vs-Pinsker gaps, and multi-round LoRA interference visible.</strong>
 </p>
 
 <p align="center">

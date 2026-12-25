@@ -9,6 +9,7 @@ hero banner with crisp vector typography via headless Google Chrome.
     python3 scripts/generate_assets.py --only banner     # redraw hero banner
     python3 scripts/generate_assets.py --only diagrams   # redraw dark/light PNGs
     python3 scripts/generate_assets.py --only shots      # redraw dashboard shots
+    python3 scripts/generate_assets.py --only social     # redraw 1280x640 OG card
 """
 
 # ruff: noqa: E501
@@ -584,11 +585,79 @@ def build_shots(chrome: str) -> None:
     )
 
 
+def build_social_preview(chrome: str) -> None:
+    optical_path = ASSETS_DIR / "banner-optical.jpg"
+    if optical_path.is_file():
+        bg_layer = (
+            f'<img src="{optical_path.as_uri()}" alt="" '
+            'style="position:absolute;left:-24px;top:50%;transform:translateY(-50%);'
+            'height:112%;width:auto;display:block;"/>'
+            '<div style="position:absolute;inset:0;background:'
+            "linear-gradient(90deg, rgba(11,15,20,0) 0%, rgba(11,15,20,0) 32%, "
+            'rgba(11,15,20,0.94) 44%, #0b0f14 52%, #0b0f14 100%);"></div>'
+        )
+    else:
+        bg_layer = (
+            f'<div style="position:absolute;inset:0;transform:scale(0.8,1.15);'
+            f'transform-origin:top left;">{_fallback_optical_svg()}</div>'
+        )
+
+    html = (
+        "<!doctype html><html><head><meta charset='utf-8'><style>"
+        f"html,body{{margin:0;padding:0;width:1280px;height:640px;overflow:hidden;"
+        f"background:#0b0f14;font-family:{SANS};}}"
+        ".canvas{position:relative;width:1280px;height:640px;overflow:hidden;"
+        "background:radial-gradient(circle at 24% 50%, #101924 0%, #0b0f14 56%, #090d12 100%);}"
+        ".frame{position:absolute;inset:24px;border:1px solid rgba(51,65,85,0.45);border-radius:18px;pointer-events:none;}"
+        ".text{position:absolute;left:516px;right:64px;top:0;bottom:0;"
+        "display:flex;flex-direction:column;justify-content:center;}"
+        ".kicker{font-size:13px;font-weight:700;letter-spacing:0.20em;text-transform:uppercase;"
+        "color:#22d3ee;margin-bottom:14px;}"
+        ".title{font-size:92px;font-weight:700;letter-spacing:-0.035em;line-height:0.95;"
+        "color:#f0f6fc;margin:0;}"
+        ".rule{width:76px;height:3px;background:linear-gradient(90deg,#22d3ee,#f59e0b);"
+        "border-radius:3px;margin:22px 0 20px 0;}"
+        ".sub{font-size:23px;font-weight:400;line-height:1.42;color:#cbd5e1;margin:0;max-width:640px;}"
+        ".chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px;}"
+        ".chip{font-family:" + MONO + ";font-size:13px;color:#e2e8f0;padding:7px 14px;"
+        "border:1px solid #263241;border-radius:999px;background:rgba(15,23,36,0.92);}"
+        ".foot{position:absolute;right:64px;bottom:48px;font-family:" + MONO + ";"
+        "font-size:13px;color:#64748b;}"
+        "</style></head><body>"
+        f'<div class="canvas">{bg_layer}<div class="frame"></div>'
+        '<div class="text">'
+        '<div class="kicker">White-Box Post-Train Optical Diagnostics</div>'
+        '<h1 class="title">schlieren</h1>'
+        '<div class="rule"></div>'
+        '<p class="sub">Make invisible post-training weight drift, intruder dimensions, TV-vs-Pinsker gaps, and LoRA interference visible.</p>'
+        '<div class="chips">'
+        '<span class="chip">Zero-Copy Rust</span>'
+        '<span class="chip">PyTorch K-FAC &amp; EAP-IG</span>'
+        '<span class="chip">Zero-CDN HTML5</span>'
+        '<span class="chip">Ed25519 Attestations</span>'
+        "</div>"
+        "</div>"
+        '<div class="foot">david-engelmann.github.io/schlieren</div>'
+        "</div></body></html>"
+    )
+    tmp_png = ASSETS_DIR / "_social_tmp.png"
+    out_png = ASSETS_DIR / "social-preview.png"
+    _render_html_to_png(html, tmp_png, 1280, 640, chrome)
+    out_png.unlink(missing_ok=True)
+    subprocess.run(
+        ["sips", "-z", "640", "1280", str(tmp_png), "--out", str(out_png)],
+        check=True,
+        capture_output=True,
+    )
+    tmp_png.unlink(missing_ok=True)
+    print(f"wrote docs/assets/{out_png.name} (1280x640 PNG)")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--only",
-        choices=("banner", "diagrams", "shots"),
+        choices=("banner", "diagrams", "shots", "social"),
         help="build only one asset group",
     )
     args = ap.parse_args(argv)
@@ -603,6 +672,8 @@ def main(argv: list[str] | None = None) -> int:
             build_tv_vs_pinsker(th, chrome)
     if args.only in (None, "shots"):
         build_shots(chrome)
+    if args.only in (None, "social"):
+        build_social_preview(chrome)
     return 0
 
 

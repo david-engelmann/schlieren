@@ -12,6 +12,7 @@ python3 scripts/generate_assets.py --only banner  # redraw one asset group
 | Asset | Purpose | Source |
 | :--- | :--- | :--- |
 | `schlieren-banner.jpg` | Hero README banner (`1600x560`, dark optical interferometer + vector wordmark) | `docs/assets/banner-optical.jpg` (or procedural SVG fallback) + vector typography |
+| `social-preview.png` | GitHub &amp; OpenGraph social preview card (`1280x640` PNG, Retina-downsampled) | `docs/assets/banner-optical.jpg` + vector typography |
 | `money-shot-diff-card.png` | Browser-framed 2x capture of the live Model Diff Card | `docs/demo_card.html` |
 | `money-shot-trajectory.png` | Browser-framed 2x capture of the Trajectory Card (TV vs. Pinsker KL + cosine heatmap) | `docs/trajectory_demo.html` |
 | `money-shot-interference.png` | Browser-framed 2x capture of the LoRA Chain Interference Card | `docs/interference_demo.html` |
