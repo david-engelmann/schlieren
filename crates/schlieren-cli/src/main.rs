@@ -59,6 +59,9 @@ enum Commands {
         /// Optional path to write a `trialproof-run-v1` `schlieren_diff` JSON fragment.
         #[arg(long)]
         trialproof_diff_json: Option<PathBuf>,
+        /// Optional public `https://` URL for the HTML5 Model Diff Card (never a local path).
+        #[arg(long, value_name = "URL")]
+        card_url: Option<String>,
         /// Number of top singular values to compute per matrix (default: 3).
         #[arg(long, default_value_t = 3)]
         top_k: usize,
@@ -309,12 +312,20 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             json,
             html,
             trialproof_diff_json,
+            card_url,
             top_k,
             max_spectral_norm,
             max_top1_energy,
             min_stable_rank,
             summary,
         } => {
+            if let Some(ref url) = card_url
+                && !url.starts_with("https://")
+            {
+                return Err(SchlierenError::InvalidInput(format!(
+                    "--card-url must be a public https:// URL (got '{url}')"
+                )));
+            }
             let cfg = DiffConfig {
                 top_k,
                 max_spectral_norm,
@@ -329,7 +340,6 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 {
                     fs::create_dir_all(parent)?;
                 }
-                let card_url = html.as_ref().map(|p| p.display().to_string());
                 let tp = report.to_trialproof_schlieren_diff(card_url);
                 let mut tp_json = serde_json::to_string_pretty(&tp)?;
                 tp_json.push('\n');

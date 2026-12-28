@@ -524,26 +524,63 @@ fn cli_trialproof_diff_json_and_tier3_arch_presets() {
     assert!(tp_val["stable_rank"].is_f64());
     assert!(tp_val["intruder_dims"].is_u64());
     assert!(tp_val["max_singular_ratio"].is_f64());
-    assert_eq!(
-        tp_val["diff_card_url"].as_str(),
-        Some(card_html.to_str().unwrap())
-    );
+    // --html alone must never leak a local path into diff_card_url.
+    assert!(tp_val["diff_card_url"].is_null());
 
-    // Without --html, diff_card_url is null.
-    let tp_null = dir.path().join("trialproof_null.json");
-    let out_null = Command::new(bin)
+    // Explicit --card-url https://... populates diff_card_url.
+    let tp_url = dir.path().join("trialproof_url.json");
+    let public_url = "https://example.com/card.html";
+    let out_url = Command::new(bin)
         .args([
             "diff",
             base.to_str().unwrap(),
             cand.to_str().unwrap(),
+            "--html",
+            card_html.to_str().unwrap(),
+            "--card-url",
+            public_url,
             "--trialproof-diff-json",
-            tp_null.to_str().unwrap(),
+            tp_url.to_str().unwrap(),
         ])
         .output()
         .unwrap();
-    assert!(out_null.status.success());
-    let null_val: serde_json::Value = serde_json::from_slice(&fs::read(&tp_null).unwrap()).unwrap();
-    assert!(null_val["diff_card_url"].is_null());
+    assert!(
+        out_url.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out_url.stderr)
+    );
+    let url_val: serde_json::Value = serde_json::from_slice(&fs::read(&tp_url).unwrap()).unwrap();
+    assert_eq!(url_val["diff_card_url"].as_str(), Some(public_url));
+
+    // Reject local paths, relative paths, http://, and javascript: URLs for --card-url.
+    for bad_url in [
+        "/local/path/card.html",
+        "card.html",
+        "http://example.com/card.html",
+        "javascript:alert(1)",
+    ] {
+        let bad_out = Command::new(bin)
+            .args([
+                "diff",
+                base.to_str().unwrap(),
+                cand.to_str().unwrap(),
+                "--card-url",
+                bad_url,
+                "--trialproof-diff-json",
+                tp_url.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            !bad_out.status.success(),
+            "expected non-zero exit for --card-url {bad_url}"
+        );
+        assert!(
+            String::from_utf8_lossy(&bad_out.stderr).contains("https://"),
+            "expected clear https:// error for --card-url {bad_url}, got stderr={}",
+            String::from_utf8_lossy(&bad_out.stderr)
+        );
+    }
 
     // Tier 3 architecture presets via CLI.
     for (alias, expected_family) in [("Inkling2Loop", "inkling2_loop"), ("GptOss", "gpt_oss")] {

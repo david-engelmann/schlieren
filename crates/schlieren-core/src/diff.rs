@@ -457,7 +457,7 @@ pub struct TrialproofSchlierenDiff {
     pub intruder_dims: usize,
     /// Maximum rank-1 singular energy ratio across nonzero evaluated tensors.
     pub max_singular_ratio: f64,
-    /// Optional URL or path pointing to the HTML5 Model Diff Card.
+    /// Optional public `https://` URL pointing to the HTML5 Model Diff Card (never a local path).
     #[serde(default)]
     pub diff_card_url: Option<String>,
 }
@@ -504,6 +504,8 @@ pub struct DiffReport {
 
 impl DiffReport {
     /// Export compact summary fields matching `trialproof-run-v1`'s `SchlierenDiff` schema.
+    ///
+    /// `card_url` must be a public `https://` URL only (never a local filesystem path).
     pub fn to_trialproof_schlieren_diff(
         &self,
         card_url: Option<String>,
