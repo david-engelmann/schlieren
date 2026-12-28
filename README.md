@@ -151,7 +151,7 @@ See [notebooks/schlieren_colab_gpu_audit.ipynb](notebooks/schlieren_colab_gpu_au
 
 | Repository | Version | Role | Live Site |
 | :--- | :--- | :--- | :--- |
-| [`hardground`](https://github.com/david-engelmann/hardground) | `v1.1.0` | Verifiable task bundles, 8-world SQL vacuity filtering, grader fuzzing, DSSE attestations | — |
+| [`hardground`](https://github.com/david-engelmann/hardground) | `v1.1.0` | Verifiable task bundles, 8-world SQL vacuity filtering, grader fuzzing, DSSE attestations | - |
 | [`durer`](https://github.com/david-engelmann/durer) | `v1.0.0` | Four-ring gated compounding RL &amp; Ring-0 Merkle commit daemon | [GitHub Pages](https://david-engelmann.github.io/durer/) |
 | **`schlieren`** | `v0.5.1` | Zero-copy weight diffs, factorized LoRA interference, TV vs. Pinsker cards | [GitHub Pages](https://david-engelmann.github.io/schlieren/) |
 | [`drypoint`](https://github.com/david-engelmann/drypoint) | `v0.3.1` | Standalone Lean `4.36.0` theorem library &amp; 5-kernel paranoid verifier | [Drypoint Studio](https://david-engelmann.github.io/drypoint/) |
