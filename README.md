@@ -17,10 +17,10 @@
 </p>
 
 <p align="center">
-  <a href="https://david-engelmann.github.io/schlieren/"><strong>Interactive Showcase Hub</strong></a> &middot;
-  <a href="https://david-engelmann.github.io/schlieren/demo_card.html">Model Diff Card</a> &middot;
-  <a href="https://david-engelmann.github.io/schlieren/trajectory_demo.html">Trajectory Card</a> &middot;
-  <a href="https://david-engelmann.github.io/schlieren/interference_demo.html">LoRA Interference Card</a>
+  <a href="https://schlieren.durer.online/"><strong>Interactive Showcase Hub</strong></a> &middot;
+  <a href="https://schlieren.durer.online/demo_card.html">Model Diff Card</a> &middot;
+  <a href="https://schlieren.durer.online/trajectory_demo.html">Trajectory Card</a> &middot;
+  <a href="https://schlieren.durer.online/interference_demo.html">LoRA Interference Card</a>
 </p>
 
 Named after Schlieren optical imaging, which exposes invisible refractive density gradients, **schlieren** pairs a **zero-copy parallel Rust CPU core** with optional **PyTorch GPU mechanistic & curvature audits**. It emits single-file, zero-CDN **HTML5 diagnostic cards** and strict **Ed25519 `MechEval` attestations** for open-weight models (`Qwen3`, `Qwen3.5`, `Gemma 4`, `Ministral`, `Apertus`, `gpt-oss`, `Inkling-2-Mini`, `Llama`, `DeepSeek`, `Mixtral`, `safetensors`, `GGUF` v2/v3, `mxfp4`/`modelopt` quant detection, PEFT `LoRA`/`rsLoRA`/`DoRA`, and `TinyLoRA`).
@@ -29,7 +29,7 @@ Named after Schlieren optical imaging, which exposes invisible refractive densit
 
 ## Interactive Model Diff Card
 
-<a href="https://david-engelmann.github.io/schlieren/demo_card.html">
+<a href="https://schlieren.durer.online/demo_card.html">
   <img src="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/money-shot-diff-card.png" alt="schlieren interactive HTML5 Model Diff Card showing GATE PASS and Ed25519 ATTESTED badges, spectral and Frobenius norm charts, stable rank curves, GMT-Hybrid invariants, K-FAC Fisher-Rao IGS, and Linear CKA" width="100%"/>
 </a>
 
@@ -38,10 +38,10 @@ Named after Schlieren optical imaging, which exposes invisible refractive densit
 ## Trajectory (TV vs. Pinsker KL) &amp; Multi-Round LoRA Interference
 
 <p align="center">
-  <a href="https://david-engelmann.github.io/schlieren/trajectory_demo.html">
+  <a href="https://schlieren.durer.online/trajectory_demo.html">
     <img src="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/money-shot-trajectory.png" alt="schlieren Trajectory Card showing Measured Mean TV vs. Pinsker KL Upper Bound sqrt(KL/2) with 7.51x gap and diverging round-to-round cosine heatmap" width="49%"/>
   </a>
-  <a href="https://david-engelmann.github.io/schlieren/interference_demo.html">
+  <a href="https://schlieren.durer.online/interference_demo.html">
     <img src="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/money-shot-interference.png" alt="schlieren LoRA Chain Interference Card showing Drift Efficiency, Path Tortuosity, cosine heatmap, per-layer drift curves, and round transition table" width="49%"/>
   </a>
 </p>
@@ -152,10 +152,10 @@ See [notebooks/schlieren_colab_gpu_audit.ipynb](notebooks/schlieren_colab_gpu_au
 | Repository | Version | Role | Live Site |
 | :--- | :--- | :--- | :--- |
 | [`hardground`](https://github.com/david-engelmann/hardground) | `v1.1.0` | Verifiable task bundles, 8-world SQL vacuity filtering, grader fuzzing, DSSE attestations | - |
-| [`durer`](https://github.com/david-engelmann/durer) | `v1.0.0` | Four-ring gated compounding RL &amp; Ring-0 Merkle commit daemon | [GitHub Pages](https://david-engelmann.github.io/durer/) |
-| **`schlieren`** | `v0.5.1` | Zero-copy weight diffs, factorized LoRA interference, TV vs. Pinsker cards | [GitHub Pages](https://david-engelmann.github.io/schlieren/) |
-| [`drypoint`](https://github.com/david-engelmann/drypoint) | `v0.3.1` | Standalone Lean `4.36.0` theorem library &amp; 5-kernel paranoid verifier | [Drypoint Studio](https://david-engelmann.github.io/drypoint/) |
-| [`trialproof`](https://github.com/david-engelmann/trialproof) | `v0.1.0` (`suite-v1`) | Open-weight malleability benchmark &amp; CN/US/EU 23-model leaderboard | [Leaderboard](https://david-engelmann.github.io/trialproof/) |
+| [`durer`](https://github.com/david-engelmann/durer) | `v1.0.0` | Four-ring gated compounding RL &amp; Ring-0 Merkle commit daemon | [durer.online](https://durer.online/) |
+| **`schlieren`** | `v0.5.1` | Zero-copy weight diffs, factorized LoRA interference, TV vs. Pinsker cards | [schlieren.durer.online](https://schlieren.durer.online/) |
+| [`drypoint`](https://github.com/david-engelmann/drypoint) | `v0.3.1` | Standalone Lean `4.36.0` theorem library &amp; 5-kernel paranoid verifier | [Drypoint Studio](https://drypoint.durer.online/) |
+| [`trialproof`](https://github.com/david-engelmann/trialproof) | `v0.1.0` (`suite-v1`) | Open-weight malleability benchmark &amp; CN/US/EU 23-model leaderboard | [Leaderboard](https://trialproof.dev/) |
 
 ## Security &amp; Hard Invariants
 

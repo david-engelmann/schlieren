@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "schlieren-durer",
+  "compatibility_date": "2026-12-28",
+  "assets": { "directory": "./docs" },
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "routes": [{ "pattern": "schlieren.durer.online", "custom_domain": true }]
+}
