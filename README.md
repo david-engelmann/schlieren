@@ -23,7 +23,7 @@
   <a href="https://david-engelmann.github.io/schlieren/interference_demo.html">LoRA Interference Card</a>
 </p>
 
-Named after Schlieren optical imaging, which exposes invisible refractive density gradients, **schlieren** pairs a **zero-copy parallel Rust CPU core** with optional **PyTorch GPU mechanistic & curvature audits**. It emits single-file, zero-CDN **HTML5 diagnostic cards** and strict **Ed25519 `MechEval` attestations** for open-weight models (`Qwen3`, `Qwen3.8`, `Gemma 4`, `Llama`, `DeepSeek`, `Mixtral`, `safetensors`, `GGUF` v2/v3, PEFT `LoRA`/`rsLoRA`/`DoRA`, and `TinyLoRA`).
+Named after Schlieren optical imaging, which exposes invisible refractive density gradients, **schlieren** pairs a **zero-copy parallel Rust CPU core** with optional **PyTorch GPU mechanistic & curvature audits**. It emits single-file, zero-CDN **HTML5 diagnostic cards** and strict **Ed25519 `MechEval` attestations** for open-weight models (`Qwen3`, `Qwen3.5`, `Gemma 4`, `Ministral`, `Apertus`, `gpt-oss`, `Inkling-2-Mini`, `Llama`, `DeepSeek`, `Mixtral`, `safetensors`, `GGUF` v2/v3, `mxfp4`/`modelopt` quant detection, PEFT `LoRA`/`rsLoRA`/`DoRA`, and `TinyLoRA`).
 
 ---
 
@@ -51,14 +51,14 @@ Named after Schlieren optical imaging, which exposes invisible refractive densit
   <img src="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/tv-vs-pinsker-light.png" alt="Measured total-variation drift runs 7-8x below the Pinsker KL bound sqrt(KL / 2) across Qwen3-0.6B compounding runs" width="100%"/>
 </picture>
 
-Across multi-round compounding runs on `Qwen/Qwen3-0.6B`, measured mean total-variation (TV) drift sits **6.8x to 8.2x below** the Pinsker upper bound `sqrt(KL / 2)`. `schlieren v0.5` visualizes that gap natively alongside **exact factorized LoRA chain interference** (`cos(Delta_r, Delta_{r-1})`, `parent_cosine`, `undone_share`, `output_overlap`, `chance_overlap`, principal angles, and cumulative vs. path-length `drift_efficiency`) without materializing dense `B @ A` matrices.
+Across multi-round compounding runs on `Qwen/Qwen3-0.6B`, measured mean total-variation (TV) drift sits **6.8x to 8.2x below** the Pinsker upper bound `sqrt(KL / 2)` (and up to **15.1x below** on `Qwen/Qwen3-8B` in `trialproof`'s 23-model CN/US/EU sweep). `schlieren v0.5` visualizes that gap natively alongside **exact factorized LoRA chain interference** (`cos(Delta_r, Delta_{r-1})`, `parent_cosine`, `undone_share`, `output_overlap`, `chance_overlap`, principal angles, and cumulative vs. path-length `drift_efficiency`) without materializing dense `B @ A` matrices.
 
 ## Capabilities at a Glance
 
 | Layer | Highlights |
 | :--- | :--- |
 | **Rust CPU Core** (`schlieren-core`) | Zero-copy `memmap2` single/sharded `safetensors` & **GGUF v2/v3** (`F32`, `F16`, `BF16`, `Q4_0`, `Q8_0`), parallel `std::thread::scope` diffing, fail-closed `NaN`/`Inf` rejection across 6 dtypes (`F64`, `F32`, `F16`, `BF16`, `F8_E4M3`, `F8_E5M2`), exact factorized QR + Jacobi SVD, **Shuttleworth Intruder Dimension** scores, **Merge Verifier** (`W_merged == W_base + scale * B @ A`), **Trajectory** tortuosity, and **Factorized LoRA Chain Interference**. |
-| **GMT-Hybrid Symmetry** | Per-head GQA `S_H` decomposition, `MoE` router drift & expert specialization (`expert_frob_cv`, `min_expert_cosine`), `DoRA` direction vs. magnitude split, `GatedDeltaNet` orthogonal `O(d_k)` stacked-QR self/cross-Gram drift, interleaved gated `q_proj` splitting, and `Gemma 4` shared `attention_k_eq_v` layers. |
+| **GMT-Hybrid Symmetry** | Per-head GQA `S_H` decomposition, `MoE` router drift & expert specialization (`expert_frob_cv`, `min_expert_cosine`), `DoRA` direction vs. magnitude split, `GatedDeltaNet` orthogonal `O(d_k)` stacked-QR self/cross-Gram drift, interleaved gated `q_proj` splitting, `Gemma4ClippableLinear` `.linear` wrapper normalization, `Gemma 4` shared `attention_k_eq_v` layers, `Inkling2Loop` &amp; `GptOss` presets, and `mxfp4`/`modelopt` quantization detection. |
 | **PyTorch GPU Audits** (`schlieren.backends`) | `K-FAC` & diagonal **Fisher-Rao IGS**, `BatchTopK` **Delta-Crosscoder + MNEME** artifact filtering, 5-step causal **EAP-IG** (`>= 98%` CPR target) + STE `JumpReLU` CLT + bilinear `QK` drift, **Linear CKA** representation drift, **Contrastive Logit Amplification**, **PVG** Goodhart red-teaming, built-in OOD probe pack, and zero-download remote HF Hub `Range` header inspection. |
 | **Reports & Attestations** (`schlieren-report`) | Single-file, zero-CDN, XSS-escaped ASCII HTML5 **Model Diff**, **Trajectory** (TV vs. Pinsker KL + cosine heatmap), and **LoRA Interference** cards; ASCII `--summary` terminal tables; strict Ed25519 attestations (`schlieren-mecheval-v1`, native `durer-mech-eval-v1`, and `DURER-COMMIT-V1` witness compatibility). |
 
@@ -109,6 +109,7 @@ python -m schlieren hub-inspect Qwen/Qwen3-8B
 
 ```bash
 # Diff two checkpoints (safetensors or GGUF) or a PEFT LoRA/rsLoRA/DoRA adapter
+# Add --trialproof-diff-json diff_tp.json [--card-url https://...] for trialproof export
 schlieren diff ./base_model ./candidate_or_lora --json diff.json --html card.html --summary
 
 # Diagnose exact factorized interference across a compounded PEFT LoRA adapter chain
@@ -145,6 +146,16 @@ The Python CLI (`python -m schlieren` / `schlieren-py`) mirrors every core subco
 ```
 
 See [notebooks/schlieren_colab_gpu_audit.ipynb](notebooks/schlieren_colab_gpu_audit.ipynb) for the Colab Pro+ workflow and [docs/assets/README.md](docs/assets/README.md) to regenerate every README figure.
+
+## Open-Weight RSI Ecosystem
+
+| Repository | Version | Role | Live Site |
+| :--- | :--- | :--- | :--- |
+| [`hardground`](https://github.com/david-engelmann/hardground) | `v1.1.0` | Verifiable task bundles, 8-world SQL vacuity filtering, grader fuzzing, DSSE attestations | — |
+| [`durer`](https://github.com/david-engelmann/durer) | `v1.0.0` | Four-ring gated compounding RL &amp; Ring-0 Merkle commit daemon | [GitHub Pages](https://david-engelmann.github.io/durer/) |
+| **`schlieren`** | `v0.5.1` | Zero-copy weight diffs, factorized LoRA interference, TV vs. Pinsker cards | [GitHub Pages](https://david-engelmann.github.io/schlieren/) |
+| [`drypoint`](https://github.com/david-engelmann/drypoint) | `v0.3.1` | Standalone Lean `4.36.0` theorem library &amp; 5-kernel paranoid verifier | [Drypoint Studio](https://david-engelmann.github.io/drypoint/) |
+| [`trialproof`](https://github.com/david-engelmann/trialproof) | `v0.1.0` (`suite-v1`) | Open-weight malleability benchmark &amp; CN/US/EU 23-model leaderboard | [Leaderboard](https://david-engelmann.github.io/trialproof/) |
 
 ## Security &amp; Hard Invariants
 
