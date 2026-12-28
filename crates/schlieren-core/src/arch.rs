@@ -39,7 +39,7 @@ pub struct LayerGroupSpec {
 pub struct ArchitectureProfile {
     /// Model identifier or detected family name.
     pub model_id: String,
-    /// Model family tag (`qwen3`, `qwen3.8`, `gemma4`, `llama`, `deepseek`, or `generic`).
+    /// Model family tag (`qwen3`, `qwen3.8`, `gemma4`, `llama`, `deepseek`, `inkling2_loop`, `gpt_oss`, or `generic`).
     pub model_family: String,
     /// Optional SPDX license string when known.
     pub license: Option<String>,
@@ -296,20 +296,145 @@ pub fn all_arch_presets() -> Vec<ArchitectureProfile> {
             }],
             detection_source: "preset".to_string(),
         },
+        ArchitectureProfile {
+            model_id: "thinkingmachines/Inkling-2-Mini".to_string(),
+            model_family: "inkling2_loop".to_string(),
+            license: Some("Apache-2.0".to_string()),
+            num_layers: 24,
+            hidden_dim: 2304,
+            ffn_dim: 1152,
+            vocab_size: 201_024,
+            tied_embeddings: false,
+            norm_type: "rmsnorm".to_string(),
+            activation: "SwiGLU".to_string(),
+            logit_softcap: None,
+            layer_groups: vec![
+                LayerGroupSpec {
+                    name: "sliding_attention".to_string(),
+                    count: 20,
+                    attention_type: "sliding_attention".to_string(),
+                    num_q_heads: 24,
+                    num_kv_heads: 8,
+                    head_dim: 128,
+                    has_v_proj: true,
+                    has_double_width_gated_q: false,
+                    symmetry_group: "O(d_k)".to_string(),
+                    window_size: Some(1024),
+                    partial_rope_dims: None,
+                    layer_indices: (0..24).filter(|i| i % 6 != 5).collect(),
+                },
+                LayerGroupSpec {
+                    name: "full_attention".to_string(),
+                    count: 4,
+                    attention_type: "full_attention".to_string(),
+                    num_q_heads: 24,
+                    num_kv_heads: 8,
+                    head_dim: 128,
+                    has_v_proj: true,
+                    has_double_width_gated_q: false,
+                    symmetry_group: "GL(d_k)xGL(d_v)xS_H".to_string(),
+                    window_size: None,
+                    partial_rope_dims: None,
+                    layer_indices: (0..24).filter(|i| i % 6 == 5).collect(),
+                },
+            ],
+            detection_source: "preset".to_string(),
+        },
+        ArchitectureProfile {
+            model_id: "openai/gpt-oss-20b".to_string(),
+            model_family: "gpt_oss".to_string(),
+            license: Some("Apache-2.0".to_string()),
+            num_layers: 24,
+            hidden_dim: 2880,
+            ffn_dim: 2880,
+            vocab_size: 201_088,
+            tied_embeddings: false,
+            norm_type: "rmsnorm".to_string(),
+            activation: "QuickGELU".to_string(),
+            logit_softcap: None,
+            layer_groups: vec![
+                LayerGroupSpec {
+                    name: "sliding_attention".to_string(),
+                    count: 12,
+                    attention_type: "sliding_attention".to_string(),
+                    num_q_heads: 64,
+                    num_kv_heads: 8,
+                    head_dim: 64,
+                    has_v_proj: true,
+                    has_double_width_gated_q: false,
+                    symmetry_group: "O(d_k)".to_string(),
+                    window_size: Some(128),
+                    partial_rope_dims: None,
+                    layer_indices: (0..24).filter(|i| i % 2 == 0).collect(),
+                },
+                LayerGroupSpec {
+                    name: "full_attention".to_string(),
+                    count: 12,
+                    attention_type: "full_attention".to_string(),
+                    num_q_heads: 64,
+                    num_kv_heads: 8,
+                    head_dim: 64,
+                    has_v_proj: true,
+                    has_double_width_gated_q: false,
+                    symmetry_group: "GL(d_k)xGL(d_v)xS_H".to_string(),
+                    window_size: None,
+                    partial_rope_dims: None,
+                    layer_indices: (0..24).filter(|i| i % 2 == 1).collect(),
+                },
+            ],
+            detection_source: "preset".to_string(),
+        },
     ]
 }
 
-/// Look up an architecture preset by `model_id`.
+/// Look up an architecture preset by `model_id` or Tier 3 preset alias (`Inkling2Loop`, `GptOss`).
 pub fn get_arch_preset(model_id: &str) -> Result<ArchitectureProfile, SchlierenError> {
+    let canonical = match model_id {
+        "Inkling2Loop" | "inkling2_loop" => "thinkingmachines/Inkling-2-Mini",
+        "GptOss" | "gpt_oss" => "openai/gpt-oss-20b",
+        other => other,
+    };
     all_arch_presets()
         .into_iter()
-        .find(|p| p.model_id == model_id)
+        .find(|p| p.model_id == canonical)
         .ok_or_else(|| {
             SchlierenError::NotFound(format!("unknown architecture preset: '{model_id}'"))
         })
 }
 
+fn is_clippable_linear_follower(next: Option<&&str>) -> bool {
+    match next {
+        None => true,
+        Some(&seg) => {
+            matches!(
+                seg,
+                "weight"
+                    | "bias"
+                    | "lora_A"
+                    | "lora_B"
+                    | "lora_magnitude_vector"
+                    | "blocks"
+                    | "scales"
+            ) || seg.starts_with("lora_")
+        }
+    }
+}
+
+fn normalize_clippable_linear_segments(segments: &[&str]) -> String {
+    let mut out = Vec::with_capacity(segments.len());
+    for (i, &seg) in segments.iter().enumerate() {
+        if seg == "linear" && i > 0 && is_clippable_linear_follower(segments.get(i + 1)) {
+            continue;
+        }
+        out.push(seg);
+    }
+    out.join(".")
+}
+
 /// Extract `(layer_index, normalized_module_name)` from a checkpoint or LoRA tensor key.
+///
+/// Normalizes `Gemma4ClippableLinear` `.linear` wrapper segments (e.g.
+/// `...q_proj.linear.lora_A.weight` -> `...q_proj.lora_A.weight`).
 pub fn parse_layer_and_module(tensor_name: &str) -> (Option<usize>, String) {
     let mut trimmed = tensor_name;
     for prefix in ["base_model.model.", "model."] {
@@ -324,14 +449,14 @@ pub fn parse_layer_and_module(tensor_name: &str) -> (Option<usize>, String) {
             && let Ok(layer_idx) = num_str.parse::<usize>()
         {
             let rest = if idx + 2 < parts.len() {
-                parts[(idx + 2)..].join(".")
+                normalize_clippable_linear_segments(&parts[(idx + 2)..])
             } else {
                 String::new()
             };
             return (Some(layer_idx), rest);
         }
     }
-    (None, trimmed.to_string())
+    (None, normalize_clippable_linear_segments(&parts))
 }
 
 #[derive(Default)]
@@ -425,7 +550,15 @@ pub fn detect_architecture(
     let cfg_f64 =
         |k: &str| -> Option<f64> { config_json.and_then(|c| c.get(k)).and_then(|v| v.as_f64()) };
 
-    let model_type = cfg_str("model_type").unwrap_or_else(|| "generic".to_string());
+    let cfg_arch_hint = config_json
+        .and_then(|c| c.get("architectures"))
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.iter().find_map(|x| x.as_str()));
+    let model_type = cfg_str("model_type").unwrap_or_else(|| match cfg_arch_hint {
+        Some(a) if a.contains("Inkling2Loop") => "inkling2_loop".to_string(),
+        Some(a) if a.contains("GptOss") => "gpt_oss".to_string(),
+        _ => "generic".to_string(),
+    });
     let num_layers = cfg_usize("num_hidden_layers")
         .or_else(|| max_layer_idx.map(|m| m + 1))
         .unwrap_or(per_layer.len());
@@ -600,7 +733,13 @@ pub fn detect_architecture(
     }
     .to_string();
 
-    let activation = cfg_str("hidden_act").unwrap_or_else(|| "SwiGLU".to_string());
+    let activation = cfg_str("hidden_act").unwrap_or_else(|| {
+        if model_type.contains("gpt_oss") {
+            "QuickGELU".to_string()
+        } else {
+            "SwiGLU".to_string()
+        }
+    });
     let detection_source = if config_json.is_some() && !tensor_shapes.is_empty() {
         "config+tensors"
     } else if config_json.is_some() {
@@ -694,5 +833,77 @@ mod tests {
         let gemma_prof = detect_architecture(Some(&gemma_cfg), &gemma_shapes);
         assert!(gemma_prof.layer_groups.iter().any(|g| !g.has_v_proj));
         assert_eq!(gemma_prof.logit_softcap, Some(30.0));
+    }
+
+    #[test]
+    fn normalizes_gemma4_clippable_linear_wrapper_segments() {
+        assert_eq!(
+            parse_layer_and_module("model.layers.0.self_attn.q_proj.linear.weight"),
+            (Some(0), "self_attn.q_proj.weight".to_string())
+        );
+        assert_eq!(
+            parse_layer_and_module(
+                "base_model.model.model.layers.3.self_attn.q_proj.linear.lora_A.weight"
+            ),
+            (Some(3), "self_attn.q_proj.lora_A.weight".to_string())
+        );
+        assert_eq!(
+            parse_layer_and_module("model.layers.5.mlp.gate_proj.linear"),
+            (Some(5), "mlp.gate_proj".to_string())
+        );
+        assert_eq!(
+            parse_layer_and_module("model.layers.2.linear_attn.q_proj.weight"),
+            (Some(2), "linear_attn.q_proj.weight".to_string())
+        );
+        assert_eq!(
+            parse_layer_and_module("linear.weight"),
+            (None, "linear.weight".to_string())
+        );
+    }
+
+    #[test]
+    fn tier3_inkling2_loop_and_gpt_oss_presets_and_detection() {
+        let ink = get_arch_preset("thinkingmachines/Inkling-2-Mini").unwrap();
+        assert_eq!(ink, get_arch_preset("Inkling2Loop").unwrap());
+        assert_eq!(ink.model_family, "inkling2_loop");
+        assert_eq!(ink.num_layers, 24);
+        assert_eq!(ink.hidden_dim, 2304);
+        assert_eq!(ink.layer_groups.iter().map(|g| g.count).sum::<usize>(), 24);
+
+        let gpt = get_arch_preset("openai/gpt-oss-20b").unwrap();
+        assert_eq!(gpt, get_arch_preset("GptOss").unwrap());
+        assert_eq!(gpt.model_family, "gpt_oss");
+        assert_eq!(gpt.num_layers, 24);
+        assert_eq!(gpt.hidden_dim, 2880);
+        assert_eq!(gpt.activation, "QuickGELU");
+        assert_eq!(gpt.layer_groups.iter().map(|g| g.count).sum::<usize>(), 24);
+
+        let ink_cfg = serde_json::json!({
+            "architectures": ["Inkling2LoopForConditionalGeneration"],
+            "num_hidden_layers": 2,
+            "hidden_size": 32,
+            "num_attention_heads": 4,
+            "num_key_value_heads": 2,
+            "head_dim": 8,
+            "sliding_window": 1024,
+            "layer_types": ["sliding_attention", "full_attention"]
+        });
+        let ink_det = detect_architecture(Some(&ink_cfg), &BTreeMap::new());
+        assert_eq!(ink_det.model_family, "inkling2_loop");
+        assert_eq!(ink_det.layer_groups.len(), 2);
+
+        let gpt_cfg = serde_json::json!({
+            "model_type": "gpt_oss",
+            "num_hidden_layers": 2,
+            "hidden_size": 32,
+            "num_attention_heads": 4,
+            "num_key_value_heads": 2,
+            "head_dim": 8,
+            "sliding_window": 128,
+            "layer_types": ["sliding_attention", "full_attention"]
+        });
+        let gpt_det = detect_architecture(Some(&gpt_cfg), &BTreeMap::new());
+        assert_eq!(gpt_det.model_family, "gpt_oss");
+        assert_eq!(gpt_det.activation, "QuickGELU");
     }
 }

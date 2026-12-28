@@ -753,4 +753,67 @@ mod tests {
         assert!((orth_rep.transitions[0].min_principal_angle_deg.unwrap() - 90.0).abs() < 1e-4);
         assert!((orth_rep.drift_efficiency - (2.0_f64.sqrt() / 2.0)).abs() < 1e-6);
     }
+
+    #[test]
+    fn mixed_clippable_linear_and_plain_lora_keys_align() {
+        let dir = tempdir().unwrap();
+        let r1 = dir.path().join("r1");
+        let r2 = dir.path().join("r2");
+        fs::create_dir_all(&r1).unwrap();
+        fs::create_dir_all(&r2).unwrap();
+
+        let cfg = serde_json::json!({
+            "r": 2,
+            "lora_alpha": 2.0,
+            "use_rslora": false,
+            "base_model_name_or_path": "google/gemma-4-31B-it"
+        });
+        fs::write(r1.join("adapter_config.json"), cfg.to_string()).unwrap();
+        fs::write(r2.join("adapter_config.json"), cfg.to_string()).unwrap();
+
+        let mut a = [0.0_f32; 2 * 4];
+        a[0] = 1.0;
+        let mut b1 = vec![0.0_f32; 4 * 2];
+        b1[0] = 1.0;
+        let mut b2 = b1.clone();
+        b2[0] = 2.0;
+        let a_bytes: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let b1_bytes: Vec<u8> = b1.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let b2_bytes: Vec<u8> = b2.iter().flat_map(|v| v.to_le_bytes()).collect();
+
+        serialize_to_file(
+            vec![
+                (
+                    "base_model.model.model.layers.0.self_attn.q_proj.linear.lora_A.weight",
+                    TensorView::new(Dtype::F32, vec![2, 4], &a_bytes).unwrap(),
+                ),
+                (
+                    "base_model.model.model.layers.0.self_attn.q_proj.linear.lora_B.weight",
+                    TensorView::new(Dtype::F32, vec![4, 2], &b1_bytes).unwrap(),
+                ),
+            ],
+            None,
+            &r1.join("adapter_model.safetensors"),
+        )
+        .unwrap();
+        serialize_to_file(
+            vec![
+                (
+                    "base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight",
+                    TensorView::new(Dtype::F32, vec![2, 4], &a_bytes).unwrap(),
+                ),
+                (
+                    "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight",
+                    TensorView::new(Dtype::F32, vec![4, 2], &b2_bytes).unwrap(),
+                ),
+            ],
+            None,
+            &r2.join("adapter_model.safetensors"),
+        )
+        .unwrap();
+
+        let rep = analyze_lora_interference(&[&r1, &r2], &InterferenceConfig::default()).unwrap();
+        assert_eq!(rep.module_count, 1);
+        assert!((rep.transitions[0].round_delta_cosine - 1.0).abs() < 1e-6);
+    }
 }

@@ -186,6 +186,54 @@ pub struct CheckpointIndex {
     pub tensor_shapes: BTreeMap<String, Vec<usize>>,
     /// Sorted unique shard paths.
     pub shard_paths: Vec<PathBuf>,
+    /// Detected pre-quantized checkpoint format (`mxfp4` or `modelopt`), if any.
+    pub quant_scheme: Option<String>,
+}
+
+/// Detect pre-quantized checkpoint layout (`mxfp4` or `modelopt`) from tensor names and config.
+pub fn detect_quant_scheme<I, S>(
+    tensor_names: I,
+    config_json: Option<&serde_json::Value>,
+) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut has_mxfp4_blocks = false;
+    let mut has_mxfp4_scales = false;
+    let mut has_modelopt = false;
+
+    for name in tensor_names {
+        let n = name.as_ref();
+        if n.ends_with(".blocks") {
+            has_mxfp4_blocks = true;
+        }
+        if n.ends_with(".scales") {
+            has_mxfp4_scales = true;
+        }
+        if n.contains("_quantizer") || n.ends_with("_amax") || n.contains("._amax") {
+            has_modelopt = true;
+        }
+    }
+
+    if has_mxfp4_blocks && has_mxfp4_scales {
+        return Some("mxfp4".to_string());
+    }
+    if has_modelopt {
+        return Some("modelopt".to_string());
+    }
+    if has_mxfp4_blocks || has_mxfp4_scales {
+        return Some("mxfp4".to_string());
+    }
+    if let Some(method) = config_json
+        .and_then(|c| c.get("quantization_config"))
+        .and_then(|q| q.get("quant_method"))
+        .and_then(|v| v.as_str())
+        && matches!(method, "mxfp4" | "modelopt")
+    {
+        return Some(method.to_string());
+    }
+    None
 }
 
 fn validate_relative_shard_name(rel: &str) -> Result<(), SchlierenError> {
@@ -279,6 +327,7 @@ impl CheckpointIndex {
                 tensor_to_shard: BTreeMap::new(),
                 tensor_shapes: BTreeMap::new(),
                 shard_paths: Vec::new(),
+                quant_scheme: None,
             });
         }
 
@@ -401,6 +450,7 @@ impl CheckpointIndex {
             tensor_to_shard,
             tensor_shapes,
             shard_paths: vec![gguf_path.to_path_buf()],
+            quant_scheme: None,
         })
     }
 
@@ -440,6 +490,8 @@ impl CheckpointIndex {
             }
         }
 
+        let quant_scheme = detect_quant_scheme(tensor_shapes.keys(), config_json.as_ref());
+
         Ok(Self {
             root_path,
             kind,
@@ -449,6 +501,7 @@ impl CheckpointIndex {
             tensor_to_shard,
             tensor_shapes,
             shard_paths,
+            quant_scheme,
         })
     }
 

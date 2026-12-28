@@ -469,3 +469,94 @@ fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
     assert!(html.contains("Round-to-Round Interference Cosine Heatmap"));
     assert!(html.contains("per-round TV cap 0.068"));
 }
+
+#[test]
+fn cli_trialproof_diff_json_and_tier3_arch_presets() {
+    let bin = env!("CARGO_BIN_EXE_schlieren");
+    let dir = tempdir().unwrap();
+    let base = dir.path().join("base");
+    let cand = dir.path().join("cand");
+    fs::create_dir_all(&base).unwrap();
+    fs::create_dir_all(&cand).unwrap();
+
+    write_f32_st(
+        &base.join("model.safetensors"),
+        vec![(
+            "model.layers.0.self_attn.q_proj.linear.weight",
+            vec![4, 4],
+            vec![1.0_f32; 16],
+        )],
+    );
+    let mut cw = vec![1.0_f32; 16];
+    cw[0] = 1.25;
+    cw[5] = 1.15;
+    write_f32_st(
+        &cand.join("model.safetensors"),
+        vec![(
+            "model.layers.0.self_attn.q_proj.linear.weight",
+            vec![4, 4],
+            cw,
+        )],
+    );
+
+    let tp_json = dir.path().join("out/trialproof_diff.json");
+    let card_html = dir.path().join("card.html");
+    let out = Command::new(bin)
+        .args([
+            "diff",
+            base.to_str().unwrap(),
+            cand.to_str().unwrap(),
+            "--html",
+            card_html.to_str().unwrap(),
+            "--trialproof-diff-json",
+            tp_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tp_val: serde_json::Value = serde_json::from_slice(&fs::read(&tp_json).unwrap()).unwrap();
+    let obj = tp_val.as_object().unwrap();
+    assert_eq!(obj.len(), 4);
+    assert!(tp_val["stable_rank"].is_f64());
+    assert!(tp_val["intruder_dims"].is_u64());
+    assert!(tp_val["max_singular_ratio"].is_f64());
+    assert_eq!(
+        tp_val["diff_card_url"].as_str(),
+        Some(card_html.to_str().unwrap())
+    );
+
+    // Without --html, diff_card_url is null.
+    let tp_null = dir.path().join("trialproof_null.json");
+    let out_null = Command::new(bin)
+        .args([
+            "diff",
+            base.to_str().unwrap(),
+            cand.to_str().unwrap(),
+            "--trialproof-diff-json",
+            tp_null.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_null.status.success());
+    let null_val: serde_json::Value = serde_json::from_slice(&fs::read(&tp_null).unwrap()).unwrap();
+    assert!(null_val["diff_card_url"].is_null());
+
+    // Tier 3 architecture presets via CLI.
+    for (alias, expected_family) in [("Inkling2Loop", "inkling2_loop"), ("GptOss", "gpt_oss")] {
+        let arch_out = Command::new(bin)
+            .args(["arch", "--model", alias])
+            .output()
+            .unwrap();
+        assert!(
+            arch_out.status.success(),
+            "stderr={}",
+            String::from_utf8_lossy(&arch_out.stderr)
+        );
+        let prof: serde_json::Value = serde_json::from_slice(&arch_out.stdout).unwrap();
+        assert_eq!(prof["model_family"], expected_family);
+    }
+}

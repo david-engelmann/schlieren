@@ -56,6 +56,9 @@ enum Commands {
         /// Optional path to write the single-file interactive HTML5 Model Diff Card.
         #[arg(long)]
         html: Option<PathBuf>,
+        /// Optional path to write a `trialproof-run-v1` `schlieren_diff` JSON fragment.
+        #[arg(long)]
+        trialproof_diff_json: Option<PathBuf>,
         /// Number of top singular values to compute per matrix (default: 3).
         #[arg(long, default_value_t = 3)]
         top_k: usize,
@@ -305,6 +308,7 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             candidate,
             json,
             html,
+            trialproof_diff_json,
             top_k,
             max_spectral_norm,
             max_top1_energy,
@@ -319,6 +323,18 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             };
             let report = diff_checkpoints(&base, &candidate, &cfg)?;
             emit_report_outputs(&report, json.as_ref(), html.as_ref(), summary)?;
+            if let Some(ref tp_path) = trialproof_diff_json {
+                if let Some(parent) = tp_path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent)?;
+                }
+                let card_url = html.as_ref().map(|p| p.display().to_string());
+                let tp = report.to_trialproof_schlieren_diff(card_url);
+                let mut tp_json = serde_json::to_string_pretty(&tp)?;
+                tp_json.push('\n');
+                fs::write(tp_path, tp_json.as_bytes())?;
+            }
             Ok(report.gate.passed)
         }
         Commands::Inspect {

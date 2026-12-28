@@ -40,8 +40,8 @@ pub use diff::{
     GatedDeltaNetGramMetric, GatedQSplitMetric, GemmaKEqVLayerStatus, GmtHybridReport,
     GqaHeadMetric, LayerSummary, MERGE_VERIFY_SCHEMA, MechanisticAuditReport,
     MergeVerificationReport, MoeRouterMetric, PvgRedTeamResult, RepresentationDriftResult,
-    TensorDiffMetric, TensorMergeMismatch, attach_mechanistic_audit, diff_checkpoints,
-    inspect_artifact, verify_lora_merge,
+    TensorDiffMetric, TensorMergeMismatch, TrialproofSchlierenDiff, attach_mechanistic_audit,
+    diff_checkpoints, inspect_artifact, verify_lora_merge,
 };
 pub use dtype::{bf16_to_f64, decode_tensor_f64, f8_e4m3_to_f64, f8_e5m2_to_f64, f16_to_f64};
 pub use error::SchlierenError;
@@ -60,7 +60,7 @@ pub use linalg::{
 };
 pub use safetensors_io::{
     CheckpointIndex, CheckpointKind, CheckpointReader, LoraConfig, MmapShard, TinyLoraPayload,
-    blake3_file_hex, blake3_hex, digest_artifact_path,
+    blake3_file_hex, blake3_hex, detect_quant_scheme, digest_artifact_path,
 };
 pub use trajectory::{
     TRAJECTORY_REPORT_SCHEMA, TrajectoryReport, TrajectoryStepMetric, analyze_trajectory,

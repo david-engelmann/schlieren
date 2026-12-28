@@ -868,6 +868,9 @@ pub fn render_terminal_summary(report: &DiffReport) -> String {
         let _ = writeln!(out, "Base:      {base}");
     }
     let _ = writeln!(out, "Candidate: {}", report.candidate_path);
+    if let Some(ref qs) = report.quant_scheme {
+        let _ = writeln!(out, "Quant:     {qs}");
+    }
     let _ = writeln!(
         out,
         "Global:    ||dW||_F={:.6}  max ||dW||_2={:.6}  min_sr={:.3}  max_top1={:.4}  max_intruder={}",
@@ -877,6 +880,12 @@ pub fn render_terminal_summary(report: &DiffReport) -> String {
         report.summary.max_top1_energy_ratio,
         fmt_opt_f64(report.summary.max_intruder_score, 4),
     );
+    if !report.diagnostic_notes.is_empty() {
+        let _ = writeln!(out, "Notes:");
+        for note in &report.diagnostic_notes {
+            let _ = writeln!(out, "  - {note}");
+        }
+    }
     if !report.gate.violations.is_empty() {
         let _ = writeln!(out, "Violations:");
         for v in &report.gate.violations {
@@ -1946,6 +1955,8 @@ mod tests {
             }],
             base_only_tensors: Vec::new(),
             candidate_only_tensors: Vec::new(),
+            quant_scheme: None,
+            diagnostic_notes: Vec::new(),
             mechanistic: Some(schlieren_core::MechanisticAuditReport {
                 fisher_rao_igs: Some(schlieren_core::FisherRaoIgsResult {
                     igs_value: 0.012,

@@ -448,6 +448,20 @@ pub struct GateVerdict {
     pub violations: Vec<String>,
 }
 
+/// `trialproof-run-v1` `schlieren_diff` export payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrialproofSchlierenDiff {
+    /// Minimum stable rank across nonzero evaluated tensors.
+    pub stable_rank: f64,
+    /// Number of tensors with Shuttleworth intruder-dimension score above `0.5`.
+    pub intruder_dims: usize,
+    /// Maximum rank-1 singular energy ratio across nonzero evaluated tensors.
+    pub max_singular_ratio: f64,
+    /// Optional URL or path pointing to the HTML5 Model Diff Card.
+    #[serde(default)]
+    pub diff_card_url: Option<String>,
+}
+
 /// Complete machine-readable weight-diff / inspection report (`schlieren-diff-v1`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffReport {
@@ -477,9 +491,35 @@ pub struct DiffReport {
     pub base_only_tensors: Vec<String>,
     /// Unmatched tensor names in candidate.
     pub candidate_only_tensors: Vec<String>,
+    /// Detected pre-quantized checkpoint format (`mxfp4` or `modelopt`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quant_scheme: Option<String>,
+    /// Non-fatal diagnostic notes emitted during inspection or diffing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostic_notes: Vec<String>,
     /// Optional white-box PyTorch/GPU mechanistic and curvature audit results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanistic: Option<MechanisticAuditReport>,
+}
+
+impl DiffReport {
+    /// Export compact summary fields matching `trialproof-run-v1`'s `SchlierenDiff` schema.
+    pub fn to_trialproof_schlieren_diff(
+        &self,
+        card_url: Option<String>,
+    ) -> TrialproofSchlierenDiff {
+        let intruder_dims = self
+            .tensors
+            .iter()
+            .filter(|t| t.intruder_score.is_some_and(|s| s > 0.5))
+            .count();
+        TrialproofSchlierenDiff {
+            stable_rank: self.summary.min_stable_rank,
+            intruder_dims,
+            max_singular_ratio: self.summary.max_top1_energy_ratio,
+            diff_card_url: card_url,
+        }
+    }
 }
 
 /// Attach a `MechanisticAuditReport` to `DiffReport` and update `gate` fail-closed.
@@ -702,7 +742,7 @@ fn split_interleaved_gated_q_delta(
     (q_svd, g_svd)
 }
 
-pub(crate) fn strip_lora_weight_suffix(key: &str) -> Option<(String, &str)> {
+fn strip_lora_weight_suffix_raw(key: &str) -> Option<(String, &str)> {
     for pattern in [".lora_A.weight", ".lora_A.default.weight"] {
         if let Some(prefix) = key.strip_suffix(pattern) {
             return Some((prefix.to_string(), "A"));
@@ -734,11 +774,22 @@ pub(crate) fn strip_lora_weight_suffix(key: &str) -> Option<(String, &str)> {
     None
 }
 
+pub(crate) fn strip_lora_weight_suffix(key: &str) -> Option<(String, &str)> {
+    strip_lora_weight_suffix_raw(key).map(|(prefix, kind)| {
+        let normalized = prefix.strip_suffix(".linear").unwrap_or(&prefix);
+        (normalized.to_string(), kind)
+    })
+}
+
 fn resolve_base_key_for_lora(base: &CheckpointIndex, prefix: &str) -> Option<String> {
+    let bare = prefix.strip_suffix(".linear").unwrap_or(prefix);
+    let no_peft = bare.strip_prefix("base_model.model.").unwrap_or(bare);
     let candidates = [
-        format!("{prefix}.weight"),
-        prefix.trim_start_matches("base_model.model.").to_string(),
-        format!("{}.weight", prefix.trim_start_matches("base_model.model.")),
+        format!("{bare}.weight"),
+        format!("{bare}.linear.weight"),
+        no_peft.to_string(),
+        format!("{no_peft}.weight"),
+        format!("{no_peft}.linear.weight"),
     ];
     candidates
         .into_iter()
@@ -785,6 +836,12 @@ fn analyze_lora_diff(
     let mut lora_reader = lora.reader();
     let mut base_reader = base_opt.map(CheckpointIndex::reader);
     let mut metrics = Vec::with_capacity(pairs.len());
+    let mut diagnostic_notes = Vec::new();
+    let mut skipped_quant_base = 0_usize;
+    let mut unmatched_quant_base = 0_usize;
+    let quant_scheme = base_opt
+        .and_then(|b| b.quant_scheme.clone())
+        .or_else(|| lora.quant_scheme.clone());
     let mut gmt = GmtHybridReport {
         gqa_layer_count: arch
             .layer_groups
@@ -821,30 +878,49 @@ fn analyze_lora_diff(
         let mut rel_frob = None;
         let mut intruder = None;
         let mut base_row_norms: Option<Vec<f64>> = None;
-        if let (Some(base_idx), Some(br)) = (base_opt, base_reader.as_mut())
-            && let Some(base_key) = resolve_base_key_for_lora(base_idx, &prefix)
-        {
-            let (base_shape, base_vals) = br.read_tensor_f64(&base_key)?;
-            let base_frob = frobenius_norm(&base_vals);
-            if base_frob > 1e-18 {
-                rel_frob = Some(svd.frobenius_norm / base_frob);
-            }
-            if base_shape == [m, n]
-                && m >= 2
-                && n >= 2
-                && svd.spectral_norm > 1e-18
-                && m * n <= 25_000_000
-                && let Some(u_delta) = top_left_singular_vector_lora(&b_vals, m, r, &a_vals, n)
-            {
-                intruder = intruder_dimension_score_from_u(&u_delta, &base_vals, m, n, 8);
-            }
-            if keys.mag.is_some() && base_shape.len() == 2 && base_shape[0] == m {
-                let mut rnorms = Vec::with_capacity(m);
-                let cols = base_shape[1];
-                for row in 0..m {
-                    rnorms.push(frobenius_norm(&base_vals[row * cols..(row + 1) * cols]));
+        if let (Some(base_idx), Some(br)) = (base_opt, base_reader.as_mut()) {
+            if let Some(base_key) = resolve_base_key_for_lora(base_idx, &prefix) {
+                match br.read_tensor_f64(&base_key) {
+                    Ok((base_shape, base_vals)) => {
+                        if base_idx.quant_scheme.is_some() && base_shape != [m, n] {
+                            skipped_quant_base += 1;
+                        } else {
+                            let base_frob = frobenius_norm(&base_vals);
+                            if base_frob > 1e-18 {
+                                rel_frob = Some(svd.frobenius_norm / base_frob);
+                            }
+                            if base_shape == [m, n]
+                                && m >= 2
+                                && n >= 2
+                                && svd.spectral_norm > 1e-18
+                                && m * n <= 25_000_000
+                                && let Some(u_delta) =
+                                    top_left_singular_vector_lora(&b_vals, m, r, &a_vals, n)
+                            {
+                                intruder =
+                                    intruder_dimension_score_from_u(&u_delta, &base_vals, m, n, 8);
+                            }
+                            if keys.mag.is_some() && base_shape.len() == 2 && base_shape[0] == m {
+                                let mut rnorms = Vec::with_capacity(m);
+                                let cols = base_shape[1];
+                                for row in 0..m {
+                                    rnorms.push(frobenius_norm(
+                                        &base_vals[row * cols..(row + 1) * cols],
+                                    ));
+                                }
+                                base_row_norms = Some(rnorms);
+                            }
+                        }
+                    }
+                    Err(SchlierenError::UnsupportedDtype { .. })
+                        if base_idx.quant_scheme.is_some() =>
+                    {
+                        skipped_quant_base += 1;
+                    }
+                    Err(err) => return Err(err),
                 }
-                base_row_norms = Some(rnorms);
+            } else if base_idx.quant_scheme.is_some() {
+                unmatched_quant_base += 1;
             }
         }
 
@@ -927,6 +1003,20 @@ fn analyze_lora_diff(
             .then_with(|| a.name.cmp(&b.name))
     });
 
+    if let Some(ref scheme) = quant_scheme
+        && base_opt.is_some_and(|b| b.quant_scheme.is_some())
+    {
+        if skipped_quant_base > 0 || unmatched_quant_base > 0 {
+            diagnostic_notes.push(format!(
+                "LoRA targets pre-quantized '{scheme}' base checkpoint; skipped base-relative metrics for {skipped_quant_base} packed/incompatible tensor(s) and {unmatched_quant_base} unmatched quantized target(s)"
+            ));
+        } else {
+            diagnostic_notes.push(format!(
+                "base checkpoint uses pre-quantized format '{scheme}'"
+            ));
+        }
+    }
+
     let (summary, layers) = summarize_metrics(&metrics, 0, 0);
     let gate = evaluate_gate(&summary, cfg);
     Ok(DiffReport {
@@ -947,6 +1037,8 @@ fn analyze_lora_diff(
         tensors: metrics,
         base_only_tensors: Vec::new(),
         candidate_only_tensors: Vec::new(),
+        quant_scheme,
+        diagnostic_notes,
         mechanistic: None,
     })
 }
@@ -1043,14 +1135,30 @@ fn process_shared_tensor_chunk(
     cand: &CheckpointIndex,
     arch: &ArchitectureProfile,
     cfg: &DiffConfig,
-) -> Result<Vec<ProcessedDiffTensor>, SchlierenError> {
+) -> Result<(Vec<ProcessedDiffTensor>, usize), SchlierenError> {
     let mut base_reader = base.reader();
     let mut cand_reader = cand.reader();
     let mut out = Vec::with_capacity(names.len());
+    let skip_unsupported_quant = base.quant_scheme.is_some() || cand.quant_scheme.is_some();
+    let mut skipped_quant = 0_usize;
 
     for name in names {
-        let (b_shape, b_vals) = base_reader.read_tensor_f64(name)?;
-        let (c_shape, c_vals) = cand_reader.read_tensor_f64(name)?;
+        let (b_shape, b_vals) = match base_reader.read_tensor_f64(name) {
+            Ok(pair) => pair,
+            Err(SchlierenError::UnsupportedDtype { .. }) if skip_unsupported_quant => {
+                skipped_quant += 1;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        let (c_shape, c_vals) = match cand_reader.read_tensor_f64(name) {
+            Ok(pair) => pair,
+            Err(SchlierenError::UnsupportedDtype { .. }) if skip_unsupported_quant => {
+                skipped_quant += 1;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         if b_shape != c_shape {
             return Err(SchlierenError::ShapeMismatch {
                 tensor: name.clone(),
@@ -1206,7 +1314,7 @@ fn process_shared_tensor_chunk(
             moe_expert_frob,
         });
     }
-    Ok(out)
+    Ok((out, skipped_quant))
 }
 
 fn inspect_tinylora(idx: &CheckpointIndex, cfg: &DiffConfig) -> Result<DiffReport, SchlierenError> {
@@ -1258,6 +1366,8 @@ fn inspect_tinylora(idx: &CheckpointIndex, cfg: &DiffConfig) -> Result<DiffRepor
         tensors: metrics,
         base_only_tensors: Vec::new(),
         candidate_only_tensors: Vec::new(),
+        quant_scheme: idx.quant_scheme.clone(),
+        diagnostic_notes: Vec::new(),
         mechanistic: None,
     })
 }
@@ -1320,13 +1430,13 @@ pub fn diff_checkpoints(
         }
     }
 
-    let processed = if shared.len() >= 8 {
+    let (processed, skipped_quant_total) = if shared.len() >= 8 {
         let threads = std::thread::available_parallelism()
             .map_or(2, usize::from)
             .min(8)
             .min(shared.len());
         let chunk_size = shared.len().div_ceil(threads);
-        let results: Vec<Result<Vec<ProcessedDiffTensor>, SchlierenError>> =
+        let results: Vec<Result<(Vec<ProcessedDiffTensor>, usize), SchlierenError>> =
             std::thread::scope(|s| {
                 let handles: Vec<_> = shared
                     .chunks(chunk_size)
@@ -1340,13 +1450,34 @@ pub fn diff_checkpoints(
                     .collect()
             });
         let mut combined = Vec::with_capacity(shared.len());
+        let mut skipped_total = 0_usize;
         for res in results {
-            combined.extend(res?);
+            let (chunk_items, chunk_skipped) = res?;
+            combined.extend(chunk_items);
+            skipped_total += chunk_skipped;
         }
-        combined
+        (combined, skipped_total)
     } else {
         process_shared_tensor_chunk(&shared, &base, &cand, &arch, cfg)?
     };
+
+    let quant_scheme = base
+        .quant_scheme
+        .clone()
+        .or_else(|| cand.quant_scheme.clone());
+    if processed.is_empty() && skipped_quant_total > 0 {
+        return Err(SchlierenError::InvalidInput(format!(
+            "all shared tensors are packed pre-quantized ({}) tensors with unsupported float dtype",
+            quant_scheme.as_deref().unwrap_or("unknown")
+        )));
+    }
+    let mut diagnostic_notes = Vec::new();
+    if skipped_quant_total > 0 {
+        diagnostic_notes.push(format!(
+            "skipped {skipped_quant_total} pre-quantized ({}) tensor(s) with non-float storage dtype",
+            quant_scheme.as_deref().unwrap_or("unknown")
+        ));
+    }
 
     let mut metrics = Vec::with_capacity(processed.len());
     let mut moe_routers_raw = Vec::new();
@@ -1484,6 +1615,8 @@ pub fn diff_checkpoints(
         tensors: metrics,
         base_only_tensors: base_only,
         candidate_only_tensors: cand_only,
+        quant_scheme,
+        diagnostic_notes,
         mechanistic: None,
     })
 }
@@ -1502,8 +1635,17 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
     let mut reader = idx.reader();
     let names: Vec<String> = idx.tensor_to_shard.keys().cloned().collect();
     let mut metrics = Vec::with_capacity(names.len());
+    let mut skipped_quant = 0_usize;
+    let mut diagnostic_notes = Vec::new();
     for name in names {
-        let (shape, vals) = reader.read_tensor_f64(&name)?;
+        let (shape, vals) = match reader.read_tensor_f64(&name) {
+            Ok(pair) => pair,
+            Err(SchlierenError::UnsupportedDtype { .. }) if idx.quant_scheme.is_some() => {
+                skipped_quant += 1;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         let (rows, cols) = matrix_dims_for_shape(&shape);
         let svd = top_k_singular_values_dense(&vals, rows, cols, cfg.top_k);
         let (layer_index, module) = parse_layer_and_module(&name);
@@ -1525,6 +1667,12 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
             cosine_similarity: None,
             intruder_score: None,
         });
+    }
+    if skipped_quant > 0 {
+        diagnostic_notes.push(format!(
+            "skipped {skipped_quant} pre-quantized ({}) tensor(s) with non-float storage dtype",
+            idx.quant_scheme.as_deref().unwrap_or("unknown")
+        ));
     }
     metrics.sort_by(|a, b| {
         b.spectral_norm
@@ -1556,6 +1704,8 @@ pub fn inspect_artifact(path: &Path, cfg: &DiffConfig) -> Result<DiffReport, Sch
         tensors: metrics,
         base_only_tensors: Vec::new(),
         candidate_only_tensors: Vec::new(),
+        quant_scheme: idx.quant_scheme.clone(),
+        diagnostic_notes,
         mechanistic: None,
     })
 }
@@ -2331,5 +2481,300 @@ mod tests {
         assert!(!bad.passed);
         assert_eq!(bad.mismatches.len(), 1);
         assert_eq!(bad.untouched_drift_tensors.len(), 1);
+    }
+
+    #[test]
+    fn gemma4_clippable_linear_lora_matching_and_merge_verify() {
+        let dir = tempdir().unwrap();
+        let base_wrapped = dir.path().join("base_wrapped");
+        let base_plain = dir.path().join("base_plain");
+        let lora_wrapped = dir.path().join("lora_wrapped");
+        let lora_plain = dir.path().join("lora_plain");
+        let merged_wrapped = dir.path().join("merged_wrapped");
+        for p in [
+            &base_wrapped,
+            &base_plain,
+            &lora_wrapped,
+            &lora_plain,
+            &merged_wrapped,
+        ] {
+            fs::create_dir_all(p).unwrap();
+        }
+
+        let base_q = vec![1.0_f32, 0.0, 0.0, 1.0, 0.5, -0.5, 0.25, 0.75];
+        write_f32_safetensors(
+            &base_wrapped.join("model.safetensors"),
+            vec![(
+                "model.layers.0.self_attn.q_proj.linear.weight",
+                vec![2, 4],
+                base_q.clone(),
+            )],
+        );
+        write_f32_safetensors(
+            &base_plain.join("model.safetensors"),
+            vec![(
+                "model.layers.0.self_attn.q_proj.weight",
+                vec![2, 4],
+                base_q.clone(),
+            )],
+        );
+
+        let a_mat = vec![0.1_f32, 0.2, 0.0, -0.1, 0.0, 0.1, 0.2, 0.0];
+        let b_mat = vec![0.5_f32, 0.0, 0.0, -0.5];
+        for (d, key_prefix) in [
+            (
+                &lora_wrapped,
+                "base_model.model.model.layers.0.self_attn.q_proj.linear",
+            ),
+            (
+                &lora_plain,
+                "base_model.model.model.layers.0.self_attn.q_proj",
+            ),
+        ] {
+            fs::write(
+                d.join("adapter_config.json"),
+                r#"{"r": 2, "lora_alpha": 4.0, "use_rslora": false}"#,
+            )
+            .unwrap();
+            write_f32_safetensors(
+                &d.join("adapter_model.safetensors"),
+                vec![
+                    (
+                        &format!("{key_prefix}.lora_A.weight"),
+                        vec![2, 4],
+                        a_mat.clone(),
+                    ),
+                    (
+                        &format!("{key_prefix}.lora_B.weight"),
+                        vec![2, 2],
+                        b_mat.clone(),
+                    ),
+                ],
+            );
+        }
+
+        // Cross-match all combinations: wrapped->wrapped, wrapped->plain, plain->wrapped.
+        for (b, l) in [
+            (&base_wrapped, &lora_wrapped),
+            (&base_plain, &lora_wrapped),
+            (&base_wrapped, &lora_plain),
+        ] {
+            let rep = diff_checkpoints(b, l, &DiffConfig::default()).unwrap();
+            assert_eq!(rep.mode, "lora_diff");
+            assert_eq!(rep.tensors.len(), 1);
+            assert_eq!(rep.tensors[0].module, "self_attn.q_proj");
+            assert!(rep.tensors[0].relative_frobenius_norm.is_some());
+            assert!(rep.tensors[0].intruder_score.is_some());
+        }
+
+        let mut expected_q = vec![0.0_f32; 8];
+        for r in 0..2 {
+            for c in 0..4 {
+                let mut acc = 0.0_f32;
+                for k in 0..2 {
+                    acc += b_mat[r * 2 + k] * a_mat[k * 4 + c];
+                }
+                expected_q[r * 4 + c] = base_q[r * 4 + c] + 2.0 * acc;
+            }
+        }
+        write_f32_safetensors(
+            &merged_wrapped.join("model.safetensors"),
+            vec![(
+                "model.layers.0.self_attn.q_proj.linear.weight",
+                vec![2, 4],
+                expected_q,
+            )],
+        );
+        let ok = verify_lora_merge(&base_wrapped, &lora_wrapped, &merged_wrapped, 1e-5).unwrap();
+        assert!(ok.passed);
+        assert_eq!(ok.adapted_tensors_checked, 1);
+    }
+
+    #[test]
+    fn prequantized_mxfp4_and_modelopt_inspection_and_lora_diff() {
+        let dir = tempdir().unwrap();
+        let mxfp4_dir = dir.path().join("mxfp4_base");
+        let mxfp4_cand = dir.path().join("mxfp4_cand");
+        let modelopt_dir = dir.path().join("modelopt_base");
+        let lora_dir = dir.path().join("lora");
+        for p in [&mxfp4_dir, &mxfp4_cand, &modelopt_dir, &lora_dir] {
+            fs::create_dir_all(p).unwrap();
+        }
+
+        // mxfp4 base with U8 .blocks/.scales + one F32 attention weight.
+        let blocks = vec![1_u8; 8];
+        let scales = vec![127_u8; 2];
+        let attn_base = [1.0_f32; 16];
+        let attn_base_bytes: Vec<u8> = attn_base.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let attn_cand: Vec<f32> = (0..16).map(|i| if i == 0 { 1.5 } else { 1.0 }).collect();
+        let attn_cand_bytes: Vec<u8> = attn_cand.iter().flat_map(|v| v.to_le_bytes()).collect();
+        serialize_to_file(
+            vec![
+                (
+                    "model.layers.0.mlp.experts.0.gate_proj.blocks",
+                    TensorView::new(Dtype::U8, vec![2, 4], &blocks).unwrap(),
+                ),
+                (
+                    "model.layers.0.mlp.experts.0.gate_proj.scales",
+                    TensorView::new(Dtype::U8, vec![2], &scales).unwrap(),
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    TensorView::new(Dtype::F32, vec![4, 4], &attn_base_bytes).unwrap(),
+                ),
+            ],
+            None,
+            &mxfp4_dir.join("model.safetensors"),
+        )
+        .unwrap();
+        serialize_to_file(
+            vec![
+                (
+                    "model.layers.0.mlp.experts.0.gate_proj.blocks",
+                    TensorView::new(Dtype::U8, vec![2, 4], &blocks).unwrap(),
+                ),
+                (
+                    "model.layers.0.mlp.experts.0.gate_proj.scales",
+                    TensorView::new(Dtype::U8, vec![2], &scales).unwrap(),
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    TensorView::new(Dtype::F32, vec![4, 4], &attn_cand_bytes).unwrap(),
+                ),
+            ],
+            None,
+            &mxfp4_cand.join("model.safetensors"),
+        )
+        .unwrap();
+
+        let insp = inspect_artifact(&mxfp4_dir, &DiffConfig::default()).unwrap();
+        assert_eq!(insp.quant_scheme.as_deref(), Some("mxfp4"));
+        assert_eq!(insp.tensors.len(), 1);
+        assert!(insp.diagnostic_notes.iter().any(|n| n.contains("mxfp4")));
+
+        let full = diff_checkpoints(&mxfp4_dir, &mxfp4_cand, &DiffConfig::default()).unwrap();
+        assert_eq!(full.quant_scheme.as_deref(), Some("mxfp4"));
+        assert_eq!(full.tensors.len(), 1);
+        assert!(full.diagnostic_notes.iter().any(|n| n.contains("mxfp4")));
+
+        // modelopt base with packed U8 weight + _quantizer._amax markers.
+        let packed_w = vec![0x12_u8; 8]; // shape [4, 2] vs LoRA [4, 4]
+        let amax_bytes = 2.0_f32.to_le_bytes().to_vec();
+        serialize_to_file(
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.weight",
+                    TensorView::new(Dtype::U8, vec![4, 2], &packed_w).unwrap(),
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.weight_quantizer._amax",
+                    TensorView::new(Dtype::F32, vec![1], &amax_bytes).unwrap(),
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.input_quantizer._amax",
+                    TensorView::new(Dtype::F32, vec![1], &amax_bytes).unwrap(),
+                ),
+            ],
+            None,
+            &modelopt_dir.join("model.safetensors"),
+        )
+        .unwrap();
+
+        // LoRA targeting both q_proj (packed U8 in modelopt) and experts.0.gate_proj (blocks/scales in mxfp4).
+        fs::write(
+            lora_dir.join("adapter_config.json"),
+            r#"{"r": 2, "lora_alpha": 2.0, "use_rslora": false}"#,
+        )
+        .unwrap();
+        write_f32_safetensors(
+            &lora_dir.join("adapter_model.safetensors"),
+            vec![
+                (
+                    "model.layers.0.self_attn.q_proj.lora_A.weight",
+                    vec![2, 4],
+                    vec![0.1, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0],
+                ),
+                (
+                    "model.layers.0.self_attn.q_proj.lora_B.weight",
+                    vec![4, 2],
+                    vec![0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0],
+                ),
+                (
+                    "model.layers.0.mlp.experts.0.gate_proj.lora_A.weight",
+                    vec![2, 4],
+                    vec![0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0],
+                ),
+                (
+                    "model.layers.0.mlp.experts.0.gate_proj.lora_B.weight",
+                    vec![4, 2],
+                    vec![0.2, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0],
+                ),
+            ],
+        );
+
+        let mo_rep = diff_checkpoints(&modelopt_dir, &lora_dir, &DiffConfig::default()).unwrap();
+        assert_eq!(mo_rep.quant_scheme.as_deref(), Some("modelopt"));
+        assert!(
+            mo_rep
+                .diagnostic_notes
+                .iter()
+                .any(|n| n.contains("modelopt"))
+        );
+        assert!(mo_rep.tensors[0].relative_frobenius_norm.is_none());
+
+        let mx_rep = diff_checkpoints(&mxfp4_dir, &lora_dir, &DiffConfig::default()).unwrap();
+        assert_eq!(mx_rep.quant_scheme.as_deref(), Some("mxfp4"));
+        assert!(mx_rep.diagnostic_notes.iter().any(|n| n.contains("mxfp4")));
+        assert_eq!(mx_rep.tensors.len(), 2);
+    }
+
+    #[test]
+    fn trialproof_schlieren_diff_export_matches_exact_schema() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().join("base");
+        let cand = dir.path().join("cand");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&cand).unwrap();
+
+        let base_w = vec![1.0_f32; 16];
+        let mut cand_w = base_w.clone();
+        cand_w[0] += 0.25;
+        cand_w[5] += 0.15;
+        write_f32_safetensors(
+            &base.join("model.safetensors"),
+            vec![("model.layers.0.self_attn.q_proj.weight", vec![4, 4], base_w)],
+        );
+        write_f32_safetensors(
+            &cand.join("model.safetensors"),
+            vec![("model.layers.0.self_attn.q_proj.weight", vec![4, 4], cand_w)],
+        );
+
+        let mut report = diff_checkpoints(&base, &cand, &DiffConfig::default()).unwrap();
+        report.tensors[0].intruder_score = Some(0.75);
+
+        let exported =
+            report.to_trialproof_schlieren_diff(Some("https://example.org/card.html".into()));
+        let val = serde_json::to_value(&exported).unwrap();
+        let obj = val.as_object().unwrap();
+        assert_eq!(obj.len(), 4);
+        assert!(obj.contains_key("stable_rank"));
+        assert!(obj.contains_key("intruder_dims"));
+        assert!(obj.contains_key("max_singular_ratio"));
+        assert!(obj.contains_key("diff_card_url"));
+        assert_eq!(val["intruder_dims"], 1);
+        assert_eq!(val["diff_card_url"], "https://example.org/card.html");
+        assert!(
+            (val["stable_rank"].as_f64().unwrap() - report.summary.min_stable_rank).abs() < 1e-12
+        );
+        assert!(
+            (val["max_singular_ratio"].as_f64().unwrap() - report.summary.max_top1_energy_ratio)
+                .abs()
+                < 1e-12
+        );
+
+        let exported_none = report.to_trialproof_schlieren_diff(None);
+        let val_none = serde_json::to_value(&exported_none).unwrap();
+        assert!(val_none.as_object().unwrap().contains_key("diff_card_url"));
+        assert!(val_none["diff_card_url"].is_null());
     }
 }
