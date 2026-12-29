@@ -878,6 +878,89 @@ button {
   white-space: nowrap;
 }
 
+.model-pill-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.58);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.model-pill:hover {
+  color: var(--text-bright);
+  border-color: var(--border-hi);
+  background: rgba(18, 28, 51, 0.85);
+}
+.model-pill.active {
+  color: var(--text-bright);
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.48);
+}
+.model-pill-tag {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.model-pill.active .model-pill-tag {
+  color: var(--emerald-soft);
+}
+
+.phase-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  color: #fde68a;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.phase-banner.visible {
+  display: flex;
+}
+
+.json-source-note {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.48);
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.json-source-note strong {
+  color: var(--text-bright);
+}
+.json-source-note code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--cyan-soft);
+}
+
 /* Interference Layout */
 .inter-grid {
   display: grid;
@@ -1338,6 +1421,7 @@ button {
   .explorer-tabs-bar { padding: 12px 14px; }
   .kpi-box { padding: 12px; }
   .kpi-val { font-size: 20px; }
+  .model-pill { font-size: 11.5px; padding: 6px 10px; }
   .section { padding-top: 56px; }
   .canvas-stage { min-height: 240px; }
   .canvas-overlay-tl, .canvas-overlay-br { font-size: 9px; padding: 3px 6px; }
@@ -1457,8 +1541,8 @@ button {
           <div class="section-kicker">Interactive Explorer</div>
           <h2 class="section-title">Native optical diff workbench</h2>
           <p class="section-sub">
-            Inspect layerwise singular spectra, verified Durer TV-vs-Pinsker drift bounds, and
-            multi-round LoRA cosine interference directly in the page with zero nested scrollbars.
+            Inspect verified Durer GPU LoRA layerwise geometry, TV-vs-Pinsker drift bounds, and
+            an example multi-round LoRA cosine interference matrix directly in the page with zero nested scrollbars.
           </p>
         </div>
       </div>
@@ -1471,11 +1555,11 @@ button {
               <span class="dot-y"></span>
               <span class="dot-g"></span>
             </div>
-            <div class="win-path" id="winPath">schlieren.durer.online / demo_card</div>
+            <div class="win-path" id="winPath">schlieren.durer.online / real_diffs/durer_lora_geometry.json</div>
           </div>
           <div class="win-right">
-            <span class="data-badge example" id="winDataBadge">Example data</span>
-            <a class="standalone-link" id="standaloneLink" href="demo_card.html" target="_blank" rel="noopener">Open standalone offline card</a>
+            <span class="data-badge verified" id="winDataBadge">Verified Durer checkpoints</span>
+            <a class="standalone-link" id="standaloneLink" href="real_diffs/durer_lora_geometry.json" target="_blank" rel="noopener">Open raw JSON (18 ckpts)</a>
           </div>
         </div>
 
@@ -1487,12 +1571,13 @@ button {
           </div>
 
           <div class="sub-toggle" id="specSubToggle" aria-label="Spectrum metric view">
-            <button class="sub-btn active" type="button" data-spec-view="norms">Norms</button>
-            <button class="sub-btn" type="button" data-spec-view="cka">Linear CKA</button>
+            <button class="sub-btn active" type="button" data-spec-view="spec">Spectral Norm</button>
+            <button class="sub-btn" type="button" data-spec-view="sr">Stable Rank</button>
+            <button class="sub-btn" type="button" data-spec-view="frob">Frobenius Norm</button>
           </div>
 
           <div class="sub-toggle" id="pinskerSubToggle" style="display:none" aria-label="Pinsker run filter">
-            <button class="sub-btn active" type="button" data-pin-filter="all">All 9 runs</button>
+            <button class="sub-btn active" type="button" data-pin-filter="all">All 10 runs</button>
             <button class="sub-btn" type="button" data-pin-filter="multi">Multi-model</button>
             <button class="sub-btn" type="button" data-pin-filter="q06">0.6B series</button>
           </div>
@@ -1504,61 +1589,82 @@ button {
         </div>
 
         <div class="explorer-body">
-          <!-- Tab 1: Weight-Diff Spectrum -->
+          <!-- Tab 1: Weight-Diff Spectrum (Real GPU LoRA Geometry) -->
           <div class="tab-panel active" id="panel-spectrum" role="tabpanel">
-            <div class="note-strip example">
-              <span><strong>Example data</strong> - Synthetic 12-layer preview; open standalone card for full tensor table &amp; JSON export.</span>
-              <span class="mono">arch: qwen3_hybrid_preview</span>
+            <div class="note-strip verified">
+              <span><strong>Verified Durer checkpoints</strong> - 18 checkpoints extracted on NVIDIA L4 across 9 runs; full layerwise geometry for 5 models below.</span>
+              <span class="mono" id="specMetaTag">best_in_budget | 252 modules</span>
+            </div>
+
+            <div class="model-pill-bar" id="specModelBar" role="tablist" aria-label="Measured GPU LoRA checkpoints">
+              <button class="model-pill active" type="button" role="tab" aria-selected="true" data-spec-model="qwen3-8b-klguard-v2">
+                <span>Qwen3-8B (tpl1-v2)</span>
+                <span class="model-pill-tag">36L</span>
+              </button>
+              <button class="model-pill" type="button" role="tab" aria-selected="false" data-spec-model="qwen3-8b-klguard">
+                <span>Qwen3-8B (open-v1)</span>
+                <span class="model-pill-tag">36L</span>
+              </button>
+              <button class="model-pill" type="button" role="tab" aria-selected="false" data-spec-model="gemma-4-12b-it-klguard">
+                <span>Gemma-4-12B-it</span>
+                <span class="model-pill-tag">48L</span>
+              </button>
+              <button class="model-pill" type="button" role="tab" aria-selected="false" data-spec-model="gemma-4-e4b-it-klguard">
+                <span>Gemma-4-E4B-it</span>
+                <span class="model-pill-tag">42L</span>
+              </button>
+              <button class="model-pill" type="button" role="tab" aria-selected="false" data-spec-model="ministral-3-3b-lr2e5">
+                <span>Ministral-3-3B</span>
+                <span class="model-pill-tag">26L</span>
+              </button>
             </div>
 
             <div class="kpi-row">
               <div class="kpi-box">
-                <div class="kpi-lbl">Max Spectral ||dW||_2</div>
-                <div class="kpi-val cyan" id="kpiMaxSpec">0.1358</div>
-                <div class="kpi-sub">Peak at Layer 8 (MoE)</div>
+                <div class="kpi-lbl">Global Frobenius</div>
+                <div class="kpi-val" id="kpiGlobalFrob">0.471558</div>
+                <div class="kpi-sub" id="kpiGlobalFrobSub">Across 36 layers</div>
               </div>
               <div class="kpi-box">
-                <div class="kpi-lbl">Global Frobenius ||dW||_F</div>
-                <div class="kpi-val" id="kpiGlobalFrob">0.2983</div>
-                <div class="kpi-sub">Across 12 preview layers</div>
+                <div class="kpi-lbl">Mean Stable Rank</div>
+                <div class="kpi-val amber" id="kpiMeanSr">8.2439</div>
+                <div class="kpi-sub" id="kpiMeanSrSub">Range 7.27 - 9.53</div>
               </div>
               <div class="kpi-box">
-                <div class="kpi-lbl">Mean Linear CKA</div>
-                <div class="kpi-val amber" id="kpiMeanCka">0.9580</div>
-                <div class="kpi-sub">Min 0.9210 at Layer 11</div>
+                <div class="kpi-lbl">Max Spectral Norm</div>
+                <div class="kpi-val cyan" id="kpiMaxSpec">0.018412</div>
+                <div class="kpi-sub" id="kpiMaxSpecSub">Single-module max (avg peak L28)</div>
               </div>
               <div class="kpi-box">
-                <div class="kpi-lbl">Gate Verdict</div>
-                <div class="kpi-val emerald">PASS</div>
-                <div class="kpi-sub">Ed25519 v2 schema ready</div>
+                <div class="kpi-lbl">Modules Measured</div>
+                <div class="kpi-val emerald" id="kpiModules">252</div>
+                <div class="kpi-sub" id="kpiModulesSub">best_in_budget checkpoint</div>
               </div>
+            </div>
+
+            <div class="phase-banner" id="specPhaseBanner" aria-live="polite">
+              <span><strong>Gemma-4-E4B-it phase shift:</strong> Mean stable rank jumps from <strong>5.39</strong> (layers 0-11) to <strong>9.32</strong> (layers 12-17) and <strong>10.20</strong> (layers 18-41; <strong>10.34</strong> in layers 23-41, peak 10.975 at L25).</span>
+              <span class="mono">L0-11 -> L12 -> L23-41</span>
             </div>
 
             <div class="chart-surface">
               <div class="chart-head">
-                <div class="chart-title" id="specChartTitle">Layerwise Spectral &amp; Frobenius Drift Profile</div>
+                <div class="chart-title" id="specChartTitle">Qwen3-8B (tpl1-v2) - Layerwise Mean Spectral Norm</div>
                 <div class="legend-row" id="specLegend">
-                  <span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>DeltaNet / linear</span>
-                  <span class="leg-item"><span class="leg-swatch" style="background:#f59e0b"></span>Full attention / MoE</span>
-                  <span class="leg-item"><span class="leg-line" style="background:#fb7185"></span>Frobenius ||dW||_F</span>
+                  <span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>Layer mean spectral norm</span>
+                  <span class="leg-item"><span class="leg-line" style="border-top:2px dashed #94a3b8"></span>Layer average</span>
                 </div>
               </div>
-              <svg id="specChartSvg" class="svg-chart" viewBox="0 0 920 270" role="img" aria-label="Layerwise spectral norm, Frobenius norm, and Linear CKA preview chart"></svg>
+              <svg id="specChartSvg" class="svg-chart" viewBox="0 0 920 290" role="img" aria-label="Measured layerwise GPU LoRA spectral norm, stable rank, and Frobenius norm chart"></svg>
             </div>
 
-            <div class="mech-strip" aria-label="Mechanistic preview badges from demo_card.html">
-              <div class="mech-pill">
-                <span class="mech-pill-name">K-FAC Fisher-Rao IGS (demo_card)</span>
-                <span class="mech-pill-val">0.0148 PASS</span>
-              </div>
-              <div class="mech-pill">
-                <span class="mech-pill-name">5-step EAP-IG causal CPR</span>
-                <span class="mech-pill-val">0.9870 PASS</span>
-              </div>
-              <div class="mech-pill">
-                <span class="mech-pill-name">PVG Goodhart gap</span>
-                <span class="mech-pill-val">0.0150 PASS</span>
-              </div>
+            <div class="json-source-note">
+              <span>
+                <strong>Source:</strong>
+                <a href="real_diffs/durer_lora_geometry.json" target="_blank" rel="noopener"><code>/real_diffs/durer_lora_geometry.json</code></a>
+                (all 18 checkpoints across 9 runs, including <code>gpt-oss-20b</code>, <code>inkling-2-mini-base</code>, <code>olmo-3-1025-7b</code>, and <code>gemma-4-12b</code>).
+              </span>
+              <a href="demo_card.html" target="_blank" rel="noopener">Open standalone demo card</a>
             </div>
           </div>
 
@@ -1572,7 +1678,7 @@ button {
             <div class="kpi-row">
               <div class="kpi-box">
                 <div class="kpi-lbl">Runs Shown</div>
-                <div class="kpi-val" id="pinKpiCount">9</div>
+                <div class="kpi-val" id="pinKpiCount">10</div>
                 <div class="kpi-sub">Archived Durer points</div>
               </div>
               <div class="kpi-box">
@@ -1582,7 +1688,7 @@ button {
               </div>
               <div class="kpi-box">
                 <div class="kpi-lbl">Mean Looseness Gap</div>
-                <div class="kpi-val cyan" id="pinKpiMean">7.89x</div>
+                <div class="kpi-val cyan" id="pinKpiMean">8.23x</div>
                 <div class="kpi-sub">Pinsker / measured TV</div>
               </div>
               <div class="kpi-box">
@@ -1602,7 +1708,7 @@ button {
                   <span class="leg-item"><span class="leg-line" style="border-top:2px dashed #fb7185"></span>Cap 0.068 / 0.205</span>
                 </div>
               </div>
-              <svg id="pinskerChartSvg" class="svg-chart dumbbell-svg" viewBox="0 0 980 470" role="img" aria-label="Horizontal dumbbell chart comparing measured TV against Pinsker KL upper bounds across nine Durer runs"></svg>
+              <svg id="pinskerChartSvg" class="svg-chart dumbbell-svg" viewBox="0 0 980 470" role="img" aria-label="Horizontal dumbbell chart comparing measured TV against Pinsker KL upper bounds across ten Durer runs"></svg>
             </div>
           </div>
 
@@ -2209,208 +2315,334 @@ button {
   });
 
   /* =========================================================
-     2. Tab 1: Weight-Diff Spectrum (Example data, 12 layers)
+     2. Tab 1: Real GPU LoRA Layerwise Geometry
+        Verbatim from /real_diffs/durer_lora_geometry.json
      ========================================================= */
-  var SPEC_LAYERS = [
-    { idx: 0, kind: 'deltanet', spec: 0.0283, frob: 0.0365, cka: 0.992, sr: 6.4 },
-    { idx: 1, kind: 'deltanet', spec: 0.0341, frob: 0.0448, cka: 0.986, sr: 5.9 },
-    { idx: 2, kind: 'deltanet', spec: 0.0418, frob: 0.0542, cka: 0.981, sr: 5.2 },
-    { idx: 3, kind: 'attn',     spec: 0.0592, frob: 0.0736, cka: 0.971, sr: 4.1 },
-    { idx: 4, kind: 'deltanet', spec: 0.0465, frob: 0.0604, cka: 0.974, sr: 4.8 },
-    { idx: 5, kind: 'deltanet', spec: 0.0524, frob: 0.0681, cka: 0.967, sr: 4.3 },
-    { idx: 6, kind: 'deltanet', spec: 0.0688, frob: 0.0875, cka: 0.955, sr: 3.4 },
-    { idx: 7, kind: 'attn',     spec: 0.0846, frob: 0.1042, cka: 0.946, sr: 2.9 },
-    { idx: 8, kind: 'attn',     spec: 0.1358, frob: 0.1560, cka: 0.928, sr: 1.9 },
-    { idx: 9, kind: 'deltanet', spec: 0.0924, frob: 0.1128, cka: 0.939, sr: 2.7 },
-    { idx: 10, kind: 'deltanet', spec: 0.0745, frob: 0.0921, cka: 0.936, sr: 3.2 },
-    { idx: 11, kind: 'attn',    spec: 0.0962, frob: 0.1185, cka: 0.921, sr: 2.4 }
-  ];
+  var LORA_GEOMETRY = {
+    "qwen3-8b-klguard-v2": {
+      "label": "Qwen3-8B (tpl1-v2)",
+      "checkpoint": "best_in_budget",
+      "modules": 252,
+      "global_frobenius_norm": 0.471558,
+      "mean_stable_rank": 8.2439,
+      "max_spectral_norm": 0.018412,
+      "layers": [{"layer": 0, "mean_spec": 0.00887, "mean_sr": 9.349, "frob": 0.07866}, {"layer": 1, "mean_spec": 0.00852, "mean_sr": 9.533, "frob": 0.07784}, {"layer": 2, "mean_spec": 0.00855, "mean_sr": 9.333, "frob": 0.07736}, {"layer": 3, "mean_spec": 0.00845, "mean_sr": 9.303, "frob": 0.07506}, {"layer": 4, "mean_spec": 0.00851, "mean_sr": 9.366, "frob": 0.07594}, {"layer": 5, "mean_spec": 0.0089, "mean_sr": 8.931, "frob": 0.07621}, {"layer": 6, "mean_spec": 0.00857, "mean_sr": 9.34, "frob": 0.07604}, {"layer": 7, "mean_spec": 0.00874, "mean_sr": 9.238, "frob": 0.07709}, {"layer": 8, "mean_spec": 0.00923, "mean_sr": 8.364, "frob": 0.07688}, {"layer": 9, "mean_spec": 0.00924, "mean_sr": 8.403, "frob": 0.07638}, {"layer": 10, "mean_spec": 0.00899, "mean_sr": 8.727, "frob": 0.07571}, {"layer": 11, "mean_spec": 0.0091, "mean_sr": 8.699, "frob": 0.07665}, {"layer": 12, "mean_spec": 0.00906, "mean_sr": 8.755, "frob": 0.07662}, {"layer": 13, "mean_spec": 0.00943, "mean_sr": 8.198, "frob": 0.07717}, {"layer": 14, "mean_spec": 0.00946, "mean_sr": 8.381, "frob": 0.07819}, {"layer": 15, "mean_spec": 0.0095, "mean_sr": 8.098, "frob": 0.07714}, {"layer": 16, "mean_spec": 0.00929, "mean_sr": 8.353, "frob": 0.07735}, {"layer": 17, "mean_spec": 0.00984, "mean_sr": 7.982, "frob": 0.07844}, {"layer": 18, "mean_spec": 0.00979, "mean_sr": 8.259, "frob": 0.081}, {"layer": 19, "mean_spec": 0.00986, "mean_sr": 7.842, "frob": 0.07876}, {"layer": 20, "mean_spec": 0.01014, "mean_sr": 7.766, "frob": 0.08077}, {"layer": 21, "mean_spec": 0.01, "mean_sr": 7.631, "frob": 0.07906}, {"layer": 22, "mean_spec": 0.01021, "mean_sr": 7.743, "frob": 0.0806}, {"layer": 23, "mean_spec": 0.01003, "mean_sr": 7.672, "frob": 0.07915}, {"layer": 24, "mean_spec": 0.01014, "mean_sr": 7.582, "frob": 0.08079}, {"layer": 25, "mean_spec": 0.00996, "mean_sr": 7.737, "frob": 0.07898}, {"layer": 26, "mean_spec": 0.01018, "mean_sr": 7.682, "frob": 0.08161}, {"layer": 27, "mean_spec": 0.0102, "mean_sr": 7.9, "frob": 0.08311}, {"layer": 28, "mean_spec": 0.01061, "mean_sr": 7.617, "frob": 0.08305}, {"layer": 29, "mean_spec": 0.00984, "mean_sr": 8.074, "frob": 0.08031}, {"layer": 30, "mean_spec": 0.01001, "mean_sr": 7.782, "frob": 0.07931}, {"layer": 31, "mean_spec": 0.01026, "mean_sr": 7.412, "frob": 0.08115}, {"layer": 32, "mean_spec": 0.01001, "mean_sr": 7.665, "frob": 0.08079}, {"layer": 33, "mean_spec": 0.01026, "mean_sr": 7.273, "frob": 0.07912}, {"layer": 34, "mean_spec": 0.00998, "mean_sr": 7.343, "frob": 0.07787}, {"layer": 35, "mean_spec": 0.00987, "mean_sr": 7.449, "frob": 0.0782}]
+    },
+    "qwen3-8b-klguard": {
+      "label": "Qwen3-8B (open-v1)",
+      "checkpoint": "best_in_budget",
+      "modules": 252,
+      "global_frobenius_norm": 0.545272,
+      "mean_stable_rank": 8.4391,
+      "max_spectral_norm": 0.019801,
+      "layers": [{"layer": 0, "mean_spec": 0.01099, "mean_sr": 8.884, "frob": 0.09492}, {"layer": 1, "mean_spec": 0.01024, "mean_sr": 9.589, "frob": 0.09421}, {"layer": 2, "mean_spec": 0.01045, "mean_sr": 9.293, "frob": 0.094}, {"layer": 3, "mean_spec": 0.01041, "mean_sr": 9.115, "frob": 0.09176}, {"layer": 4, "mean_spec": 0.01035, "mean_sr": 9.098, "frob": 0.09071}, {"layer": 5, "mean_spec": 0.01051, "mean_sr": 9.144, "frob": 0.09125}, {"layer": 6, "mean_spec": 0.01033, "mean_sr": 9.061, "frob": 0.09004}, {"layer": 7, "mean_spec": 0.01038, "mean_sr": 9.489, "frob": 0.09258}, {"layer": 8, "mean_spec": 0.01101, "mean_sr": 8.456, "frob": 0.09142}, {"layer": 9, "mean_spec": 0.0111, "mean_sr": 8.387, "frob": 0.09188}, {"layer": 10, "mean_spec": 0.01076, "mean_sr": 8.753, "frob": 0.09039}, {"layer": 11, "mean_spec": 0.01107, "mean_sr": 8.73, "frob": 0.09291}, {"layer": 12, "mean_spec": 0.01113, "mean_sr": 8.515, "frob": 0.09212}, {"layer": 13, "mean_spec": 0.01117, "mean_sr": 8.493, "frob": 0.09251}, {"layer": 14, "mean_spec": 0.01132, "mean_sr": 8.443, "frob": 0.09356}, {"layer": 15, "mean_spec": 0.01131, "mean_sr": 8.435, "frob": 0.09304}, {"layer": 16, "mean_spec": 0.01097, "mean_sr": 8.485, "frob": 0.09146}, {"layer": 17, "mean_spec": 0.01139, "mean_sr": 8.339, "frob": 0.09333}, {"layer": 18, "mean_spec": 0.01136, "mean_sr": 8.303, "frob": 0.09368}, {"layer": 19, "mean_spec": 0.01133, "mean_sr": 8.105, "frob": 0.09162}, {"layer": 20, "mean_spec": 0.01127, "mean_sr": 8.46, "frob": 0.09312}, {"layer": 21, "mean_spec": 0.01149, "mean_sr": 7.83, "frob": 0.09113}, {"layer": 22, "mean_spec": 0.01097, "mean_sr": 8.5, "frob": 0.09104}, {"layer": 23, "mean_spec": 0.01109, "mean_sr": 7.894, "frob": 0.08908}, {"layer": 24, "mean_spec": 0.01103, "mean_sr": 7.868, "frob": 0.08854}, {"layer": 25, "mean_spec": 0.01092, "mean_sr": 7.925, "frob": 0.08724}, {"layer": 26, "mean_spec": 0.01092, "mean_sr": 8.017, "frob": 0.08857}, {"layer": 27, "mean_spec": 0.01131, "mean_sr": 7.746, "frob": 0.09022}, {"layer": 28, "mean_spec": 0.01111, "mean_sr": 7.996, "frob": 0.08954}, {"layer": 29, "mean_spec": 0.01061, "mean_sr": 8.628, "frob": 0.08814}, {"layer": 30, "mean_spec": 0.01059, "mean_sr": 7.89, "frob": 0.08593}, {"layer": 31, "mean_spec": 0.01059, "mean_sr": 8.042, "frob": 0.08688}, {"layer": 32, "mean_spec": 0.01109, "mean_sr": 7.758, "frob": 0.08956}, {"layer": 33, "mean_spec": 0.01133, "mean_sr": 7.819, "frob": 0.08948}, {"layer": 34, "mean_spec": 0.0111, "mean_sr": 7.711, "frob": 0.08706}, {"layer": 35, "mean_spec": 0.01021, "mean_sr": 8.605, "frob": 0.08764}]
+    },
+    "gemma-4-12b-it-klguard": {
+      "label": "Gemma-4-12B-it (open-v1)",
+      "checkpoint": "best_in_budget",
+      "modules": 328,
+      "global_frobenius_norm": 0.96297,
+      "mean_stable_rank": 9.035,
+      "max_spectral_norm": 0.03241,
+      "layers": [{"layer": 0, "mean_spec": 0.01587, "mean_sr": 9.538, "frob": 0.14013}, {"layer": 1, "mean_spec": 0.01575, "mean_sr": 8.902, "frob": 0.13481}, {"layer": 2, "mean_spec": 0.0155, "mean_sr": 9.513, "frob": 0.13497}, {"layer": 3, "mean_spec": 0.01542, "mean_sr": 9.304, "frob": 0.13417}, {"layer": 4, "mean_spec": 0.01535, "mean_sr": 9.438, "frob": 0.13574}, {"layer": 5, "mean_spec": 0.01742, "mean_sr": 9.185, "frob": 0.13989}, {"layer": 6, "mean_spec": 0.01641, "mean_sr": 8.747, "frob": 0.13975}, {"layer": 7, "mean_spec": 0.01587, "mean_sr": 9.677, "frob": 0.14214}, {"layer": 8, "mean_spec": 0.01652, "mean_sr": 9.237, "frob": 0.1442}, {"layer": 9, "mean_spec": 0.01693, "mean_sr": 8.788, "frob": 0.14323}, {"layer": 10, "mean_spec": 0.01623, "mean_sr": 9.479, "frob": 0.14348}, {"layer": 11, "mean_spec": 0.01738, "mean_sr": 9.386, "frob": 0.1415}, {"layer": 12, "mean_spec": 0.01518, "mean_sr": 9.957, "frob": 0.13801}, {"layer": 13, "mean_spec": 0.0157, "mean_sr": 9.196, "frob": 0.13708}, {"layer": 14, "mean_spec": 0.01549, "mean_sr": 9.79, "frob": 0.13776}, {"layer": 15, "mean_spec": 0.01575, "mean_sr": 9.093, "frob": 0.1365}, {"layer": 16, "mean_spec": 0.01593, "mean_sr": 9.039, "frob": 0.13547}, {"layer": 17, "mean_spec": 0.01633, "mean_sr": 9.438, "frob": 0.13266}, {"layer": 18, "mean_spec": 0.01543, "mean_sr": 8.974, "frob": 0.13147}, {"layer": 19, "mean_spec": 0.01557, "mean_sr": 8.929, "frob": 0.13199}, {"layer": 20, "mean_spec": 0.01589, "mean_sr": 8.741, "frob": 0.13331}, {"layer": 21, "mean_spec": 0.01554, "mean_sr": 8.776, "frob": 0.13153}, {"layer": 22, "mean_spec": 0.01557, "mean_sr": 9.305, "frob": 0.13435}, {"layer": 23, "mean_spec": 0.01683, "mean_sr": 8.917, "frob": 0.13471}, {"layer": 24, "mean_spec": 0.01561, "mean_sr": 8.93, "frob": 0.13245}, {"layer": 25, "mean_spec": 0.01517, "mean_sr": 9.406, "frob": 0.13218}, {"layer": 26, "mean_spec": 0.01522, "mean_sr": 9.497, "frob": 0.1346}, {"layer": 27, "mean_spec": 0.01608, "mean_sr": 8.909, "frob": 0.13627}, {"layer": 28, "mean_spec": 0.01547, "mean_sr": 9.486, "frob": 0.13571}, {"layer": 29, "mean_spec": 0.01671, "mean_sr": 9.203, "frob": 0.13663}, {"layer": 30, "mean_spec": 0.01574, "mean_sr": 9.019, "frob": 0.13552}, {"layer": 31, "mean_spec": 0.01621, "mean_sr": 8.921, "frob": 0.13904}, {"layer": 32, "mean_spec": 0.01594, "mean_sr": 9.22, "frob": 0.14037}, {"layer": 33, "mean_spec": 0.01619, "mean_sr": 9.183, "frob": 0.14087}, {"layer": 34, "mean_spec": 0.01652, "mean_sr": 9.013, "frob": 0.14249}, {"layer": 35, "mean_spec": 0.01816, "mean_sr": 8.927, "frob": 0.14421}, {"layer": 36, "mean_spec": 0.0167, "mean_sr": 8.665, "frob": 0.14085}, {"layer": 37, "mean_spec": 0.01683, "mean_sr": 8.664, "frob": 0.14177}, {"layer": 38, "mean_spec": 0.01685, "mean_sr": 8.392, "frob": 0.14241}, {"layer": 39, "mean_spec": 0.01649, "mean_sr": 9.014, "frob": 0.14246}, {"layer": 40, "mean_spec": 0.01659, "mean_sr": 9.101, "frob": 0.1448}, {"layer": 41, "mean_spec": 0.01898, "mean_sr": 8.449, "frob": 0.14866}, {"layer": 42, "mean_spec": 0.0174, "mean_sr": 8.213, "frob": 0.14268}, {"layer": 43, "mean_spec": 0.01667, "mean_sr": 8.314, "frob": 0.13767}, {"layer": 44, "mean_spec": 0.01682, "mean_sr": 8.477, "frob": 0.14076}, {"layer": 45, "mean_spec": 0.01687, "mean_sr": 8.616, "frob": 0.14142}, {"layer": 46, "mean_spec": 0.01716, "mean_sr": 8.258, "frob": 0.14177}, {"layer": 47, "mean_spec": 0.02051, "mean_sr": 8.397, "frob": 0.16226}]
+    },
+    "gemma-4-e4b-it-klguard": {
+      "label": "Gemma-4-E4B-it (open-v1)",
+      "checkpoint": "best_in_budget",
+      "modules": 204,
+      "global_frobenius_norm": 1.010232,
+      "mean_stable_rank": 8.1156,
+      "max_spectral_norm": 0.036142,
+      "layers": [{"layer": 0, "mean_spec": 0.01176, "mean_sr": 5.693, "frob": 0.13551}, {"layer": 1, "mean_spec": 0.01235, "mean_sr": 5.218, "frob": 0.13768}, {"layer": 2, "mean_spec": 0.01214, "mean_sr": 5.417, "frob": 0.13743}, {"layer": 3, "mean_spec": 0.01224, "mean_sr": 5.269, "frob": 0.13719}, {"layer": 4, "mean_spec": 0.01226, "mean_sr": 5.335, "frob": 0.13859}, {"layer": 5, "mean_spec": 0.01276, "mean_sr": 5.399, "frob": 0.14424}, {"layer": 6, "mean_spec": 0.01264, "mean_sr": 5.378, "frob": 0.1414}, {"layer": 7, "mean_spec": 0.01296, "mean_sr": 5.234, "frob": 0.14287}, {"layer": 8, "mean_spec": 0.01282, "mean_sr": 5.171, "frob": 0.14276}, {"layer": 9, "mean_spec": 0.01254, "mean_sr": 5.729, "frob": 0.14577}, {"layer": 10, "mean_spec": 0.01281, "mean_sr": 5.487, "frob": 0.14512}, {"layer": 11, "mean_spec": 0.01257, "mean_sr": 5.367, "frob": 0.14079}, {"layer": 12, "mean_spec": 0.02287, "mean_sr": 9.005, "frob": 0.14311}, {"layer": 13, "mean_spec": 0.02337, "mean_sr": 8.943, "frob": 0.14426}, {"layer": 14, "mean_spec": 0.02212, "mean_sr": 9.253, "frob": 0.14109}, {"layer": 15, "mean_spec": 0.02187, "mean_sr": 9.553, "frob": 0.14067}, {"layer": 16, "mean_spec": 0.02191, "mean_sr": 9.59, "frob": 0.14146}, {"layer": 17, "mean_spec": 0.02223, "mean_sr": 9.588, "frob": 0.14346}, {"layer": 18, "mean_spec": 0.02151, "mean_sr": 10.408, "frob": 0.14596}, {"layer": 19, "mean_spec": 0.02254, "mean_sr": 9.276, "frob": 0.14491}, {"layer": 20, "mean_spec": 0.0226, "mean_sr": 9.338, "frob": 0.14561}, {"layer": 21, "mean_spec": 0.02234, "mean_sr": 9.597, "frob": 0.14522}, {"layer": 22, "mean_spec": 0.02286, "mean_sr": 9.631, "frob": 0.14915}, {"layer": 23, "mean_spec": 0.02548, "mean_sr": 10.23, "frob": 0.17246}, {"layer": 24, "mean_spec": 0.02481, "mean_sr": 10.699, "frob": 0.1705}, {"layer": 25, "mean_spec": 0.0244, "mean_sr": 10.975, "frob": 0.17053}, {"layer": 26, "mean_spec": 0.02517, "mean_sr": 10.572, "frob": 0.17162}, {"layer": 27, "mean_spec": 0.02444, "mean_sr": 10.821, "frob": 0.17011}, {"layer": 28, "mean_spec": 0.02515, "mean_sr": 10.601, "frob": 0.17209}, {"layer": 29, "mean_spec": 0.02507, "mean_sr": 10.278, "frob": 0.16858}, {"layer": 30, "mean_spec": 0.02546, "mean_sr": 10.19, "frob": 0.17173}, {"layer": 31, "mean_spec": 0.02567, "mean_sr": 10.219, "frob": 0.17246}, {"layer": 32, "mean_spec": 0.02561, "mean_sr": 10.255, "frob": 0.17222}, {"layer": 33, "mean_spec": 0.02537, "mean_sr": 10.34, "frob": 0.17191}, {"layer": 34, "mean_spec": 0.02493, "mean_sr": 10.753, "frob": 0.17158}, {"layer": 35, "mean_spec": 0.02548, "mean_sr": 10.198, "frob": 0.17179}, {"layer": 36, "mean_spec": 0.02497, "mean_sr": 10.509, "frob": 0.16986}, {"layer": 37, "mean_spec": 0.02486, "mean_sr": 10.259, "frob": 0.1695}, {"layer": 38, "mean_spec": 0.02562, "mean_sr": 10.003, "frob": 0.17139}, {"layer": 39, "mean_spec": 0.02517, "mean_sr": 10.35, "frob": 0.17034}, {"layer": 40, "mean_spec": 0.02536, "mean_sr": 9.988, "frob": 0.16853}, {"layer": 41, "mean_spec": 0.02635, "mean_sr": 9.252, "frob": 0.16766}]
+    },
+    "ministral-3-3b-lr2e5": {
+      "label": "Ministral-3-3B (lr=2e-5)",
+      "checkpoint": "best_in_budget",
+      "modules": 182,
+      "global_frobenius_norm": 0.157575,
+      "mean_stable_rank": 8.14,
+      "max_spectral_norm": 0.007709,
+      "layers": [{"layer": 0, "mean_spec": 0.00335, "mean_sr": 8.804, "frob": 0.02858}, {"layer": 1, "mean_spec": 0.00342, "mean_sr": 9.011, "frob": 0.02942}, {"layer": 2, "mean_spec": 0.00341, "mean_sr": 8.958, "frob": 0.02919}, {"layer": 3, "mean_spec": 0.00357, "mean_sr": 8.675, "frob": 0.0297}, {"layer": 4, "mean_spec": 0.00345, "mean_sr": 9.104, "frob": 0.02976}, {"layer": 5, "mean_spec": 0.00357, "mean_sr": 9.087, "frob": 0.03045}, {"layer": 6, "mean_spec": 0.00363, "mean_sr": 9.196, "frob": 0.0311}, {"layer": 7, "mean_spec": 0.00368, "mean_sr": 8.819, "frob": 0.03098}, {"layer": 8, "mean_spec": 0.00378, "mean_sr": 8.311, "frob": 0.03083}, {"layer": 9, "mean_spec": 0.00373, "mean_sr": 8.626, "frob": 0.03103}, {"layer": 10, "mean_spec": 0.00371, "mean_sr": 8.537, "frob": 0.03085}, {"layer": 11, "mean_spec": 0.0037, "mean_sr": 8.812, "frob": 0.03096}, {"layer": 12, "mean_spec": 0.00368, "mean_sr": 8.774, "frob": 0.03076}, {"layer": 13, "mean_spec": 0.00373, "mean_sr": 8.515, "frob": 0.03049}, {"layer": 14, "mean_spec": 0.00376, "mean_sr": 8.601, "frob": 0.03089}, {"layer": 15, "mean_spec": 0.00385, "mean_sr": 8.078, "frob": 0.03068}, {"layer": 16, "mean_spec": 0.00404, "mean_sr": 7.514, "frob": 0.03087}, {"layer": 17, "mean_spec": 0.00413, "mean_sr": 7.242, "frob": 0.03102}, {"layer": 18, "mean_spec": 0.00428, "mean_sr": 7.034, "frob": 0.03149}, {"layer": 19, "mean_spec": 0.00431, "mean_sr": 6.782, "frob": 0.03127}, {"layer": 20, "mean_spec": 0.00427, "mean_sr": 7.127, "frob": 0.03129}, {"layer": 21, "mean_spec": 0.00411, "mean_sr": 7.248, "frob": 0.03081}, {"layer": 22, "mean_spec": 0.00398, "mean_sr": 7.834, "frob": 0.03184}, {"layer": 23, "mean_spec": 0.00428, "mean_sr": 7.472, "frob": 0.03246}, {"layer": 24, "mean_spec": 0.00435, "mean_sr": 7.046, "frob": 0.0325}, {"layer": 25, "mean_spec": 0.00471, "mean_sr": 6.434, "frob": 0.0338}]
+    }
+  };
 
-  // Compute exact KPIs from SPEC_LAYERS for mathematical consistency
-  (function () {
-    var maxSpec = 0;
-    var maxIdx = 0;
-    var sumFrobSq = 0;
-    var sumCka = 0;
-    var minCka = 1;
-    var minCkaIdx = 0;
-    SPEC_LAYERS.forEach(function (l) {
-      if (l.spec > maxSpec) { maxSpec = l.spec; maxIdx = l.idx; }
-      sumFrobSq += l.frob * l.frob;
-      sumCka += l.cka;
-      if (l.cka < minCka) { minCka = l.cka; minCkaIdx = l.idx; }
+  var SPEC_METRIC_META = {
+    spec: {
+      key: 'mean_spec',
+      title: 'Layerwise Mean Spectral Norm',
+      legendLabel: 'Layer mean spectral norm',
+      color: '#38bdf8',
+      areaFill: 'rgba(56, 189, 248, 0.14)',
+      digits: 5,
+      tickDigits: 4,
+      mode: 'bar'
+    },
+    sr: {
+      key: 'mean_sr',
+      title: 'Layerwise Mean Stable Rank',
+      legendLabel: 'Layer mean stable rank',
+      color: '#f59e0b',
+      areaFill: 'rgba(245, 158, 11, 0.14)',
+      digits: 3,
+      tickDigits: 1,
+      mode: 'area'
+    },
+    frob: {
+      key: 'frob',
+      title: 'Layerwise Frobenius Norm',
+      legendLabel: 'Layer Frobenius norm',
+      color: '#10b981',
+      areaFill: 'rgba(16, 185, 129, 0.14)',
+      digits: 5,
+      tickDigits: 3,
+      mode: 'bar'
+    }
+  };
+
+  var specModel = 'qwen3-8b-klguard-v2';
+  var specView = 'spec';
+
+  function niceMax(val) {
+    if (val <= 0) return 1;
+    var p = Math.pow(10, Math.floor(Math.log10(val)));
+    var norm = val / p;
+    var mult;
+    if (norm <= 1.2) mult = 1.2;
+    else if (norm <= 1.5) mult = 1.6;
+    else if (norm <= 2.0) mult = 2.0;
+    else if (norm <= 2.5) mult = 2.5;
+    else if (norm <= 3.0) mult = 3.2;
+    else if (norm <= 4.0) mult = 4.0;
+    else if (norm <= 5.0) mult = 5.0;
+    else if (norm <= 6.0) mult = 6.4;
+    else if (norm <= 8.0) mult = 8.0;
+    else mult = 10.0;
+    return mult * p;
+  }
+
+  function updateSpectrumKpis(entry) {
+    var layers = entry.layers;
+    var minSr = Infinity;
+    var maxSr = -Infinity;
+    var peakSpecAvg = -1;
+    var peakSpecLayer = 0;
+    var sumSpec = 0;
+    layers.forEach(function (l) {
+      if (l.mean_sr < minSr) minSr = l.mean_sr;
+      if (l.mean_sr > maxSr) maxSr = l.mean_sr;
+      if (l.mean_spec > peakSpecAvg) { peakSpecAvg = l.mean_spec; peakSpecLayer = l.layer; }
+      sumSpec += l.mean_spec;
     });
-    document.getElementById('kpiMaxSpec').textContent = maxSpec.toFixed(4);
-    document.getElementById('kpiMaxSpec').nextElementSibling.textContent = 'Peak at Layer ' + maxIdx + ' (MoE/Attn)';
-    document.getElementById('kpiGlobalFrob').textContent = Math.sqrt(sumFrobSq).toFixed(4);
-    document.getElementById('kpiMeanCka').textContent = (sumCka / SPEC_LAYERS.length).toFixed(4);
-    document.getElementById('kpiMeanCka').nextElementSibling.textContent = 'Min ' + minCka.toFixed(4) + ' at Layer ' + minCkaIdx;
-  })();
+    document.getElementById('specMetaTag').textContent = entry.checkpoint + ' | ' + entry.modules + ' modules';
+    document.getElementById('kpiGlobalFrob').textContent = String(entry.global_frobenius_norm);
+    document.getElementById('kpiGlobalFrobSub').textContent = 'Across ' + layers.length + ' layers';
+    document.getElementById('kpiMeanSr').textContent = String(entry.mean_stable_rank);
+    document.getElementById('kpiMeanSrSub').textContent = 'Range ' + minSr.toFixed(2) + ' - ' + maxSr.toFixed(2);
+    document.getElementById('kpiMaxSpec').textContent = String(entry.max_spectral_norm);
+    document.getElementById('kpiMaxSpecSub').textContent = 'Single-module max (avg peak L' + peakSpecLayer + ')';
+    document.getElementById('kpiModules').textContent = String(entry.modules);
+    document.getElementById('kpiModulesSub').textContent = entry.checkpoint + ' checkpoint';
+    document.getElementById('specPhaseBanner').classList.toggle('visible', specModel === 'gemma-4-e4b-it-klguard');
+  }
 
-  var specView = 'norms';
   function renderSpectrumChart() {
+    var entry = LORA_GEOMETRY[specModel];
+    var meta = SPEC_METRIC_META[specView];
+    var layers = entry.layers;
+    updateSpectrumKpis(entry);
+
     var svg = document.getElementById('specChartSvg');
     var titleEl = document.getElementById('specChartTitle');
     var legendEl = document.getElementById('specLegend');
     while (svg.firstChild) svg.removeChild(svg.firstChild);
 
+    var isPhaseModel = specModel === 'gemma-4-e4b-it-klguard';
+    titleEl.textContent = entry.label + ' - ' + meta.title + ' (' + layers.length + ' layers)';
+    legendEl.innerHTML =
+      '<span class="leg-item"><span class="leg-swatch" style="background:' + meta.color + '"></span>' + meta.legendLabel + '</span>' +
+      '<span class="leg-item"><span class="leg-line" style="border-top:2px dashed #94a3b8"></span>Layer average</span>' +
+      (isPhaseModel
+        ? '<span class="leg-item"><span class="leg-line" style="border-top:2px dashed #fb7185"></span>Phase shift (L12 / L23)</span>'
+        : '');
+
     var W = 920;
-    var H = 270;
-    var pL = 60;
-    var pR = 28;
-    var pT = 24;
+    var H = 290;
+    var pL = 68;
+    var pR = 26;
+    var pT = 30;
     var pB = 42;
     var plotW = W - pL - pR;
     var plotH = H - pT - pB;
-    var slotW = plotW / SPEC_LAYERS.length;
+    var n = layers.length;
+    var slotW = plotW / n;
 
-    if (specView === 'norms') {
-      titleEl.textContent = 'Layerwise Spectral & Frobenius Drift Profile';
-      legendEl.innerHTML =
-        '<span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>DeltaNet / linear</span>' +
-        '<span class="leg-item"><span class="leg-swatch" style="background:#f59e0b"></span>Full attention / MoE</span>' +
-        '<span class="leg-item"><span class="leg-line" style="background:#fb7185"></span>Frobenius ||dW||_F</span>';
+    var maxRaw = 0;
+    var minRaw = Infinity;
+    var sumVal = 0;
+    layers.forEach(function (l) {
+      var v = l[meta.key];
+      if (v > maxRaw) maxRaw = v;
+      if (v < minRaw) minRaw = v;
+      sumVal += v;
+    });
+    var meanVal = sumVal / n;
+    var maxY = niceMax(maxRaw * 1.08);
+    var minY = specView === 'sr' ? Math.max(0, Math.floor(minRaw * 0.72)) : 0;
+    if (maxY <= minY) maxY = minY + 1;
 
-      var maxY = 0.18;
-      [0, 0.045, 0.09, 0.135, 0.18].forEach(function (tickVal) {
-        var gy = pT + plotH - (tickVal / maxY) * plotH;
-        svg.appendChild(svgEl('line', {
-          x1: pL, y1: gy, x2: W - pR, y2: gy,
-          stroke: 'rgba(148,163,184,0.14)', 'stroke-width': 1
-        }));
-        svg.appendChild(svgEl('text', {
-          x: pL - 10, y: gy + 4, fill: '#94a3b8', 'font-size': 11,
-          'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
-        }, tickVal.toFixed(3)));
-      });
+    function yFor(v) {
+      return pT + plotH - ((v - minY) / (maxY - minY)) * plotH;
+    }
 
-      var linePts = [];
-      SPEC_LAYERS.forEach(function (l, i) {
-        var cx = pL + (i + 0.5) * slotW;
-        var bw = Math.min(34, slotW * 0.52);
-        var bh = (l.spec / maxY) * plotH;
-        var by = pT + plotH - bh;
-        var fill = l.kind === 'attn' ? '#f59e0b' : '#38bdf8';
-
-        var bar = svgEl('rect', {
-          x: cx - bw / 2, y: by, width: bw, height: bh, rx: 5,
-          fill: fill, opacity: 0.88, style: 'cursor:pointer'
-        });
-        bar.addEventListener('mousemove', function (e) {
-          bar.setAttribute('opacity', '1');
-          showTooltip(e, 'Layer ' + l.idx + ' (' + (l.kind === 'attn' ? 'Full Attn / MoE' : 'DeltaNet') + ')', [
-            ['||dW||_2', l.spec.toFixed(4), fill],
-            ['||dW||_F', l.frob.toFixed(4), '#fb7185'],
-            ['Stable Rank', l.sr.toFixed(1)],
-            ['Linear CKA', l.cka.toFixed(4)]
-          ]);
-        });
-        bar.addEventListener('mouseleave', function () {
-          bar.setAttribute('opacity', '0.88');
-          hideTooltip();
-        });
-        svg.appendChild(bar);
-
-        var fy = pT + plotH - (l.frob / maxY) * plotH;
-        linePts.push(cx.toFixed(1) + ',' + fy.toFixed(1));
-
-        svg.appendChild(svgEl('text', {
-          x: cx, y: H - 16, fill: '#94a3b8', 'font-size': 11,
-          'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
-        }, 'L' + l.idx));
-      });
-
-      svg.appendChild(svgEl('polyline', {
-        fill: 'none', stroke: '#fb7185', 'stroke-width': 2.2,
-        'stroke-linejoin': 'round', points: linePts.join(' ')
-      }));
-
-      SPEC_LAYERS.forEach(function (l, i) {
-        var cx = pL + (i + 0.5) * slotW;
-        var fy = pT + plotH - (l.frob / maxY) * plotH;
-        svg.appendChild(svgEl('circle', {
-          cx: cx, cy: fy, r: 4, fill: '#070b15', stroke: '#fb7185', 'stroke-width': 2
-        }));
-      });
-    } else {
-      titleEl.textContent = 'Layerwise Linear CKA Representation Similarity';
-      legendEl.innerHTML =
-        '<span class="leg-item"><span class="leg-dot" style="background:#38bdf8"></span>Layer CKA</span>' +
-        '<span class="leg-item"><span class="leg-line" style="border-top:2px dashed #10b981"></span>Threshold 0.85</span>';
-
-      var minY = 0.82;
-      var maxC = 1.00;
-      [0.82, 0.86, 0.90, 0.94, 0.98, 1.00].forEach(function (tv) {
-        var gy = pT + plotH - ((tv - minY) / (maxC - minY)) * plotH;
-        svg.appendChild(svgEl('line', {
-          x1: pL, y1: gy, x2: W - pR, y2: gy,
-          stroke: 'rgba(148,163,184,0.14)', 'stroke-width': 1
-        }));
-        svg.appendChild(svgEl('text', {
-          x: pL - 10, y: gy + 4, fill: '#94a3b8', 'font-size': 11,
-          'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
-        }, tv.toFixed(2)));
-      });
-
-      var thY = pT + plotH - ((0.85 - minY) / (maxC - minY)) * plotH;
+    // Y gridlines (4 intervals = 5 ticks)
+    var ticks = 4;
+    for (var ti = 0; ti <= ticks; ti++) {
+      var tv = minY + ((maxY - minY) * ti) / ticks;
+      var gy = yFor(tv);
       svg.appendChild(svgEl('line', {
-        x1: pL, y1: thY, x2: W - pR, y2: thY,
-        stroke: '#10b981', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'
+        x1: pL, y1: gy, x2: W - pR, y2: gy,
+        stroke: 'rgba(148,163,184,0.14)', 'stroke-width': 1
       }));
       svg.appendChild(svgEl('text', {
-        x: W - pR - 4, y: thY - 6, fill: '#34d399', 'font-size': 11,
+        x: pL - 10, y: gy + 4, fill: '#94a3b8', 'font-size': 11,
         'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
-      }, 'min CKA gate 0.85'));
+      }, tv.toFixed(meta.tickDigits)));
+    }
 
-      var ckaPts = [];
-      var areaPts = [pL + slotW * 0.5 + ',' + (pT + plotH)];
-      SPEC_LAYERS.forEach(function (l, i) {
-        var cx = pL + (i + 0.5) * slotW;
-        var cy = pT + plotH - ((l.cka - minY) / (maxC - minY)) * plotH;
-        ckaPts.push(cx.toFixed(1) + ',' + cy.toFixed(1));
-        areaPts.push(cx.toFixed(1) + ',' + cy.toFixed(1));
-      });
-      areaPts.push((pL + (SPEC_LAYERS.length - 0.5) * slotW).toFixed(1) + ',' + (pT + plotH));
-
-      svg.appendChild(svgEl('polygon', {
-        points: areaPts.join(' '), fill: 'rgba(56, 189, 248, 0.12)'
+    // Highlight real phase-shift regimes on Gemma-4-E4B-it
+    if (isPhaseModel) {
+      var xL12 = pL + 12 * slotW;
+      var xL23 = pL + 23 * slotW;
+      svg.appendChild(svgEl('rect', {
+        x: pL, y: pT, width: xL12 - pL, height: plotH,
+        fill: 'rgba(244, 63, 94, 0.06)'
       }));
-      svg.appendChild(svgEl('polyline', {
-        fill: 'none', stroke: '#38bdf8', 'stroke-width': 2.4,
-        'stroke-linejoin': 'round', points: ckaPts.join(' ')
+      svg.appendChild(svgEl('rect', {
+        x: xL23, y: pT, width: (W - pR) - xL23, height: plotH,
+        fill: 'rgba(245, 158, 11, 0.07)'
       }));
-
-      SPEC_LAYERS.forEach(function (l, i) {
-        var cx = pL + (i + 0.5) * slotW;
-        var cy = pT + plotH - ((l.cka - minY) / (maxC - minY)) * plotH;
-        var dotCol = l.kind === 'attn' ? '#f59e0b' : '#38bdf8';
-        var dot = svgEl('circle', {
-          cx: cx, cy: cy, r: 5.5, fill: '#070b15', stroke: dotCol, 'stroke-width': 2.4,
-          style: 'cursor:pointer'
-        });
-        dot.addEventListener('mousemove', function (e) {
-          showTooltip(e, 'Layer ' + l.idx + ' Representation', [
-            ['Linear CKA', l.cka.toFixed(4), dotCol],
-            ['vs 0.85 gate', '+' + (l.cka - 0.85).toFixed(4), '#34d399'],
-            ['||dW||_2', l.spec.toFixed(4)],
-            ['Stable Rank', l.sr.toFixed(1)]
-          ]);
-        });
-        dot.addEventListener('mouseleave', hideTooltip);
-        svg.appendChild(dot);
-
+      [
+        { x: xL12, label: 'L12 jump' },
+        { x: xL23, label: 'L23 plateau' }
+      ].forEach(function (m) {
+        svg.appendChild(svgEl('line', {
+          x1: m.x, y1: pT - 4, x2: m.x, y2: pT + plotH,
+          stroke: '#fb7185', 'stroke-width': 1.4, 'stroke-dasharray': '5 4', opacity: 0.85
+        }));
         svg.appendChild(svgEl('text', {
-          x: cx, y: H - 16, fill: '#94a3b8', 'font-size': 11,
-          'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
-        }, 'L' + l.idx));
+          x: m.x + 5, y: pT - 10, fill: '#fda4af', 'font-size': 10.5, 'font-weight': 600,
+          'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+        }, m.label));
       });
     }
+
+    // Mean reference dashed line
+    var meanY = yFor(meanVal);
+    svg.appendChild(svgEl('line', {
+      x1: pL, y1: meanY, x2: W - pR, y2: meanY,
+      stroke: 'rgba(148,163,184,0.6)', 'stroke-width': 1.4, 'stroke-dasharray': '4 4'
+    }));
+    svg.appendChild(svgEl('text', {
+      x: W - pR - 4, y: Math.max(pT + 12, meanY - 6), fill: '#cbd5e1', 'font-size': 10.5,
+      'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+    }, 'avg ' + meanVal.toFixed(meta.digits)));
+
+    // Render bars or area curve
+    var barNodes = [];
+    if (meta.mode === 'bar') {
+      var bw = Math.max(4, Math.min(20, slotW * 0.68));
+      layers.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var val = l[meta.key];
+        var by = yFor(val);
+        var bh = Math.max(2, pT + plotH - by);
+        var fill = meta.color;
+        if (isPhaseModel) {
+          fill = l.layer < 12 ? '#64748b' : (l.layer < 23 ? '#38bdf8' : '#f59e0b');
+        }
+        var bar = svgEl('rect', {
+          x: cx - bw / 2, y: by, width: bw, height: bh, rx: Math.min(4, bw / 3),
+          fill: fill, opacity: 0.88
+        });
+        barNodes.push(bar);
+        svg.appendChild(bar);
+      });
+    } else {
+      var pts = [];
+      var areaPts = [(pL + slotW * 0.5).toFixed(1) + ',' + (pT + plotH).toFixed(1)];
+      layers.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var cy = yFor(l[meta.key]);
+        pts.push(cx.toFixed(1) + ',' + cy.toFixed(1));
+        areaPts.push(cx.toFixed(1) + ',' + cy.toFixed(1));
+      });
+      areaPts.push((pL + (n - 0.5) * slotW).toFixed(1) + ',' + (pT + plotH).toFixed(1));
+      svg.appendChild(svgEl('polygon', { points: areaPts.join(' '), fill: meta.areaFill }));
+      svg.appendChild(svgEl('polyline', {
+        fill: 'none', stroke: meta.color, 'stroke-width': 2.4,
+        'stroke-linejoin': 'round', points: pts.join(' ')
+      }));
+      layers.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var cy = yFor(l[meta.key]);
+        var col = isPhaseModel ? (l.layer < 12 ? '#fb7185' : '#f59e0b') : meta.color;
+        var dot = svgEl('circle', {
+          cx: cx, cy: cy, r: 3.4, fill: '#070b15', stroke: col, 'stroke-width': 1.8
+        });
+        barNodes.push(dot);
+        svg.appendChild(dot);
+      });
+    }
+
+    // Sparse, clean X-axis ticks + full-height hover bands
+    var step = n > 38 ? 4 : (n > 28 ? 3 : 2);
+    layers.forEach(function (l, i) {
+      var cx = pL + (i + 0.5) * slotW;
+      if (i === 0 || i === n - 1 || l.layer % step === 0) {
+        if (i !== n - 1 && n - 1 - i < Math.ceil(step * 0.55) && l.layer !== 0) {
+          // Avoid colliding with the final layer tick
+        } else {
+          svg.appendChild(svgEl('text', {
+            x: cx, y: H - 15, fill: '#94a3b8', 'font-size': 10.5,
+            'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+          }, 'L' + l.layer));
+        }
+      }
+
+      var hit = svgEl('rect', {
+        x: pL + i * slotW, y: pT, width: slotW, height: plotH,
+        fill: 'rgba(56,189,248,0)', style: 'cursor:pointer'
+      });
+      hit.addEventListener('mousemove', function (e) {
+        hit.setAttribute('fill', 'rgba(248,250,252,0.06)');
+        if (meta.mode === 'bar') barNodes[i].setAttribute('opacity', '1');
+        else barNodes[i].setAttribute('r', '5.2');
+        var rows = [
+          ['mean_spec', l.mean_spec.toFixed(5), specView === 'spec' ? '#7dd3fc' : null],
+          ['mean_sr', l.mean_sr.toFixed(3), specView === 'sr' ? '#fcd34d' : null],
+          ['frob', l.frob.toFixed(5), specView === 'frob' ? '#34d399' : null]
+        ];
+        if (isPhaseModel) {
+          var regime = l.layer < 12 ? 'Low-rank early block' : (l.layer < 23 ? 'Mid transition' : 'High-rank deep plateau');
+          rows.push(['Regime', regime, l.layer < 12 ? '#fb7185' : '#fcd34d']);
+        }
+        showTooltip(e, entry.label + ' - Layer ' + l.layer, rows);
+      });
+      hit.addEventListener('mouseleave', function () {
+        hit.setAttribute('fill', 'rgba(56,189,248,0)');
+        if (meta.mode === 'bar') barNodes[i].setAttribute('opacity', '0.88');
+        else barNodes[i].setAttribute('r', '3.4');
+        hideTooltip();
+      });
+      svg.appendChild(hit);
+    });
   }
 
   /* =========================================================
      3. Tab 2: Real Archived Durer TV vs. Pinsker Trajectory
      ========================================================= */
   var PINSKER_RUNS = [
+    { label: 'Qwen3-8B tpl1-v2', sub: 'tpl1-v2 (CN, 8B)', tv: 0.0277, kl: 0.1962, group: 'multi', note: 'PROMOTED (best_in_budget)' },
     { label: 'Qwen3-8B', sub: 'open-v1 (CN, 8B)', tv: 0.0322, kl: 0.2904, group: 'multi', note: 'PROMOTED (best_in_budget)' },
     { label: 'gemma-4-12B-it', sub: 'open-v1 (US, 12B)', tv: 0.0344, kl: 0.3472, group: 'multi', note: 'PROMOTED' },
     { label: 'gemma-4-E4B-it', sub: 'open-v1 (US, E4B)', tv: 0.0405, kl: 0.3602, group: 'multi', note: 'PROMOTED' },
@@ -2763,10 +2995,11 @@ button {
      ========================================================= */
   var TAB_META = {
     spectrum: {
-      path: 'schlieren.durer.online / demo_card',
-      badgeText: 'Example data',
-      badgeClass: 'data-badge example',
-      href: 'demo_card.html',
+      path: 'schlieren.durer.online / real_diffs/durer_lora_geometry.json',
+      badgeText: 'Verified Durer checkpoints',
+      badgeClass: 'data-badge verified',
+      href: 'real_diffs/durer_lora_geometry.json',
+      linkText: 'Open raw JSON (18 ckpts)',
       toggleId: 'specSubToggle'
     },
     pinsker: {
@@ -2774,6 +3007,7 @@ button {
       badgeText: 'Verified Durer runs',
       badgeClass: 'data-badge verified',
       href: 'trajectory_demo.html',
+      linkText: 'Open standalone offline card',
       toggleId: 'pinskerSubToggle'
     },
     matrix: {
@@ -2781,6 +3015,7 @@ button {
       badgeText: 'Example data',
       badgeClass: 'data-badge example',
       href: 'interference_demo.html',
+      linkText: 'Open standalone offline card',
       toggleId: 'matrixSubToggle'
     }
   };
@@ -2800,7 +3035,9 @@ button {
     var badge = document.getElementById('winDataBadge');
     badge.textContent = m.badgeText;
     badge.className = m.badgeClass;
-    document.getElementById('standaloneLink').href = m.href;
+    var sLink = document.getElementById('standaloneLink');
+    sLink.href = m.href;
+    sLink.textContent = m.linkText;
     document.getElementById('specSubToggle').style.display = name === 'spectrum' ? 'inline-flex' : 'none';
     document.getElementById('pinskerSubToggle').style.display = name === 'pinsker' ? 'inline-flex' : 'none';
     document.getElementById('matrixSubToggle').style.display = name === 'matrix' ? 'inline-flex' : 'none';
@@ -2823,6 +3060,19 @@ button {
   document.getElementById('openPinskerBtn').addEventListener('click', function () {
     activateTab('pinsker');
     document.getElementById('diagnostics').scrollIntoView({ behavior: 'smooth' });
+  });
+
+  // Checkpoint model pill bar
+  document.querySelectorAll('[data-spec-model]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      specModel = btn.getAttribute('data-spec-model');
+      document.querySelectorAll('[data-spec-model]').forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      renderSpectrumChart();
+    });
   });
 
   // Sub-toggles
