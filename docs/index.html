@@ -3,344 +3,2903 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>schlieren - White-Box Weight-Diff, TV-vs-Pinsker &amp; LoRA Interference Workbench</title>
-<meta name="description" content="Make invisible post-training weight drift, intruder dimensions, TV-vs-Pinsker gaps, and multi-round LoRA interference visible. Zero-copy Rust + PyTorch + HTML5 + Ed25519.">
+<title>schlieren - White-Box Weight Diagnostics &amp; Optical Diff Workbench</title>
+<meta name="description" content="See inside every post-training update. White-box weight-diff geometry, TV-vs-Pinsker gaps, multi-round LoRA interference, zero-CDN HTML5 cards, and Ed25519 v2 attestations.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://schlieren.durer.online/">
-<meta property="og:title" content="schlieren - White-Box Weight-Diff, TV-vs-Pinsker &amp; LoRA Interference Workbench">
-<meta property="og:description" content="Make invisible post-training weight drift, intruder dimensions, TV-vs-Pinsker gaps, and multi-round LoRA interference visible. Zero-copy Rust + PyTorch + HTML5 + Ed25519.">
+<meta property="og:title" content="schlieren - White-Box Weight Diagnostics &amp; Optical Diff Workbench">
+<meta property="og:description" content="See inside every post-training update. Zero-copy Rust + PyTorch GPU audits + zero-CDN HTML5 cards + Ed25519 v2 attestations.">
 <meta property="og:image" content="https://schlieren.durer.online/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="schlieren - White-Box Weight-Diff, TV-vs-Pinsker &amp; LoRA Interference Workbench">
-<meta name="twitter:description" content="Make invisible post-training weight drift, intruder dimensions, TV-vs-Pinsker gaps, and multi-round LoRA interference visible.">
+<meta name="twitter:title" content="schlieren - White-Box Weight Diagnostics &amp; Optical Diff Workbench">
+<meta name="twitter:description" content="See inside every post-training update. Zero-copy Rust + PyTorch GPU audits + Ed25519 v2 attestations.">
 <meta name="twitter:image" content="https://schlieren.durer.online/assets/social-preview.png">
 <link rel="canonical" href="https://schlieren.durer.online/">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%2322d3ee' stroke-width='2.5' opacity='0.8'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%2394a3b8' stroke-width='1.5' opacity='0.55'/%3E%3Cpath d='M16 14 C28 24, 36 40, 48 50' fill='none' stroke='%2322d3ee' stroke-width='2.2'/%3E%3Cpath d='M48 14 C36 24, 28 40, 16 50' fill='none' stroke='%23f59e0b' stroke-width='2.2'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%2322d3ee'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23080d18'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%2338bdf8' stroke-width='2.5' opacity='0.85'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%2394a3b8' stroke-width='1.5' opacity='0.55'/%3E%3Cpath d='M16 14 C28 24, 36 40, 48 50' fill='none' stroke='%2338bdf8' stroke-width='2.2'/%3E%3Cpath d='M48 14 C36 24, 28 40, 16 50' fill='none' stroke='%23f59e0b' stroke-width='2.2'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%2338bdf8'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: dark;
-  --bg: #070b14;
-  --surface: #0d1322;
-  --card: #111827;
-  --border: #1f2937;
-  --border-hi: #334155;
+  --bg: #080d18;
+  --bg-elev: #0c1322;
+  --surface: #0f172a;
+  --surface-2: #121c33;
+  --border: rgba(148, 163, 184, 0.14);
+  --border-hi: rgba(148, 163, 184, 0.26);
   --text: #e2e8f0;
+  --text-bright: #f8fafc;
   --muted: #94a3b8;
-  --cyan: #22d3ee;
+  --dim: #64748b;
+  --cyan: #38bdf8;
+  --cyan-soft: #7dd3fc;
   --amber: #f59e0b;
+  --amber-soft: #fcd34d;
   --emerald: #10b981;
+  --emerald-soft: #34d399;
+  --rose: #f43f5e;
+  --rose-soft: #fb7185;
+  --sans: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 20px;
 }
-* { box-sizing: border-box; }
-html, body {
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  scroll-behavior: smooth;
+  background: var(--bg);
+}
+
+body {
   margin: 0;
   padding: 0;
-  background: radial-gradient(circle at 18% 0%, #0b2442 0%, #070b14 48%, #04070e 100%);
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse 68% 48% at 78% 10%, rgba(56, 189, 248, 0.10) 0%, rgba(8, 13, 24, 0) 64%),
+    radial-gradient(ellipse 52% 40% at 14% 26%, rgba(245, 158, 11, 0.055) 0%, rgba(8, 13, 24, 0) 62%),
+    radial-gradient(ellipse 60% 35% at 50% 98%, rgba(56, 189, 248, 0.045) 0%, rgba(8, 13, 24, 0) 65%),
+    var(--bg);
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  line-height: 1.5;
+  font-family: var(--sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
-a { color: var(--cyan); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.wrap { max-width: 1320px; margin: 0 auto; padding: 28px 24px 64px; }
-.nav {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-  gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
+
+a {
+  color: var(--cyan-soft);
+  text-decoration: none;
+  transition: color 0.15s ease;
 }
-.brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #f8fafc; display: flex; align-items: center; gap: 10px; }
-.brand-dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--cyan), var(--amber)); display: inline-block; }
+a:hover { color: #bae6fd; }
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.container {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Sticky Topbar */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  background: rgba(8, 13, 24, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar-inner {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-bright);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+.brand:hover { color: var(--text-bright); }
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex-shrink: 0;
+}
+
 .ver-pill {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600;
-  color: #67e8f9; background: rgba(34,211,238,0.12); border: 1px solid rgba(34,211,238,0.35);
-  border-radius: 999px; padding: 2px 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cyan-soft);
+  background: rgba(56, 189, 248, 0.10);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.3;
 }
-.nav-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); }
-.nav-links a { color: #cbd5e1; }
-.nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.nav-links a {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nav-links a:hover { color: var(--text-bright); }
+
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.motion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hi);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.motion-btn:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(18, 28, 51, 0.9);
+}
+.motion-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.motion-btn[aria-pressed="true"] .motion-dot {
+  background: var(--amber);
+}
+
+.gh-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hi);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.03);
+  white-space: nowrap;
+}
+.gh-nav-link:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--text-bright);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+/* Hero */
 .hero {
-  display: grid; grid-template-columns: 1.35fr 1fr; gap: 28px; align-items: center;
-  padding: 36px 0 30px;
+  padding: 56px 0 64px;
 }
-@media (max-width: 920px) { .hero { grid-template-columns: 1fr; } }
-.kicker {
-  font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
-  color: var(--cyan); margin-bottom: 12px;
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 540px) minmax(0, 1fr);
+  gap: 48px;
+  align-items: center;
 }
-.hero h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.05; letter-spacing: -0.03em; margin: 0 0 14px; color: #f8fafc; }
-.hero p { font-size: 16px; color: #cbd5e1; margin: 0 0 22px; max-width: 60ch; }
-.install-grid { display: grid; gap: 10px; }
-.install-box {
-  display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  background: var(--surface); border: 1px solid var(--border-hi); border-radius: 10px;
-  padding: 11px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--cyan-soft);
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  margin-bottom: 20px;
 }
-.install-box code { color: #f1f5f9; }
+
+.eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.9);
+  display: inline-block;
+}
+
+.hero h1 {
+  margin: 0 0 18px;
+  font-size: clamp(38px, 4.8vw, 60px);
+  font-weight: 700;
+  line-height: 1.03;
+  letter-spacing: -0.035em;
+  color: var(--text-bright);
+}
+
+.grad-text {
+  display: block;
+  background: linear-gradient(95deg, #38bdf8 0%, #7dd3fc 42%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-pitch {
+  margin: 0 0 28px;
+  font-size: 16.5px;
+  line-height: 1.62;
+  color: #cbd5e1;
+  max-width: 52ch;
+}
+
+.cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 34px;
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  border: 1px solid transparent;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  white-space: nowrap;
+}
+.pill-btn:hover { transform: translateY(-1px); }
+
+.pill-primary {
+  background: linear-gradient(135deg, #0ea5e9 0%, #38bdf8 100%);
+  color: #04111d;
+  box-shadow: 0 8px 28px rgba(56, 189, 248, 0.25);
+}
+.pill-primary:hover {
+  color: #04111d;
+  box-shadow: 0 12px 34px rgba(56, 189, 248, 0.34);
+}
+
+.pill-secondary {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: var(--border-hi);
+  color: var(--text-bright);
+}
+.pill-secondary:hover {
+  color: var(--text-bright);
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(18, 28, 51, 0.9);
+}
+
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+
+.hstat {
+  min-width: 0;
+}
+.hstat-val {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-bright);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.hstat-val.cyan { color: var(--cyan-soft); }
+.hstat-val.amber { color: var(--amber-soft); }
+.hstat-lbl {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* Live Schlieren Visualizer Frame */
+.optical-card {
+  position: relative;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, rgba(12, 19, 34, 0.96) 0%, rgba(8, 13, 24, 0.98) 100%);
+  border: 1px solid var(--border-hi);
+  box-shadow:
+    0 32px 80px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(56, 189, 248, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.optical-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.optical-title {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.optical-badge {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--amber-soft);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.canvas-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 300px;
+  max-height: 410px;
+  background: #060a14;
+  overflow: hidden;
+}
+
+#schlierenCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.canvas-overlay-tl,
+.canvas-overlay-br {
+  position: absolute;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: rgba(203, 213, 225, 0.78);
+  letter-spacing: 0.03em;
+}
+.canvas-overlay-tl {
+  top: 12px;
+  left: 14px;
+  background: rgba(8, 13, 24, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.canvas-overlay-br {
+  bottom: 12px;
+  right: 14px;
+  background: rgba(8, 13, 24, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.optical-controls {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border);
+  background: rgba(12, 19, 34, 0.85);
+}
+
+.mode-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(6, 10, 20, 0.85);
+  border: 1px solid var(--border);
+}
+
+.mode-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 8px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mode-btn:hover { color: var(--text-bright); }
+.mode-btn.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.38);
+  color: var(--text-bright);
+}
+.mode-btn.active[data-mode="intruder"] {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fef3c7;
+}
+.mode-btn.active[data-mode="interference"] {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(245, 158, 11, 0.16));
+  border-color: rgba(125, 211, 252, 0.36);
+  color: var(--text-bright);
+}
+
+.mode-caption {
+  margin: 10px 2px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+  min-height: 36px;
+}
+
+/* Section Headers */
+.section {
+  padding: 72px 0 0;
+  scroll-margin-top: 72px;
+}
+
+.section-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.section-kicker {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cyan);
+  margin-bottom: 8px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 36px);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  color: var(--text-bright);
+  line-height: 1.12;
+}
+
+.section-sub {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--muted);
+  max-width: 64ch;
+}
+
+/* Desktop App Window Explorer */
+.explorer-window {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hi);
+  background: var(--bg-elev);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+.win-chrome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  background: rgba(15, 23, 42, 0.92);
+  border-bottom: 1px solid var(--border);
+}
+
+.win-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.win-dots {
+  display: inline-flex;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.win-dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.dot-r { background: #f43f5e; }
+.dot-y { background: #f59e0b; }
+.dot-g { background: #10b981; }
+
+.win-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.win-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.data-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+.data-badge.example {
+  color: var(--amber-soft);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+.data-badge.verified {
+  color: var(--emerald-soft);
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+}
+
+.standalone-link {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cyan-soft);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.08);
+  white-space: nowrap;
+}
+.standalone-link:hover {
+  color: var(--text-bright);
+  border-color: rgba(56, 189, 248, 0.52);
+  background: rgba(56, 189, 248, 0.15);
+}
+
+.explorer-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: rgba(8, 13, 24, 0.55);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exp-tab {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.65);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.exp-tab:hover {
+  color: var(--text-bright);
+  border-color: var(--border-hi);
+}
+.exp-tab.active {
+  color: var(--text-bright);
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.48);
+}
+
+.sub-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(6, 10, 20, 0.8);
+  border: 1px solid var(--border);
+}
+
+.sub-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.sub-btn:hover { color: var(--text-bright); }
+.sub-btn.active {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text-bright);
+}
+
+.explorer-body {
+  padding: 22px 24px 26px;
+}
+
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+.note-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.note-strip.example {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #fde68a;
+}
+.note-strip.verified {
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.26);
+  color: #a7f3d0;
+}
+
+/* KPI Row - crisp single-line labels */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.kpi-box {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.kpi-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-val {
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-bright);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.kpi-val.cyan { color: var(--cyan-soft); }
+.kpi-val.amber { color: var(--amber-soft); }
+.kpi-val.emerald { color: var(--emerald-soft); }
+.kpi-val.rose { color: var(--rose-soft); }
+
+.kpi-sub {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Chart Frame */
+.chart-surface {
+  position: relative;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #070b15;
+  padding: 18px 18px 14px;
+  overflow-x: auto;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.chart-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.leg-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.leg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.leg-line {
+  width: 14px;
+  height: 2px;
+  display: inline-block;
+}
+
+.svg-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.dumbbell-svg {
+  min-width: 660px;
+}
+
+.mech-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.mech-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.48);
+  font-size: 12.5px;
+}
+.mech-pill-name {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mech-pill-val {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--emerald-soft);
+  white-space: nowrap;
+}
+
+/* Interference Layout */
+.inter-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.inter-side {
+  display: grid;
+  gap: 12px;
+}
+
+.inter-card {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.55);
+  padding: 16px;
+}
+
+.inter-card h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.inter-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.scale-bar {
+  height: 10px;
+  border-radius: 999px;
+  margin: 12px 0 6px;
+  background: linear-gradient(90deg, #e11d48 0%, #7f1d45 25%, #1e293b 50%, #0e7490 75%, #10b981 100%);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.scale-labels {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pair-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #070b15;
+  border: 1px solid var(--border);
+  margin-top: 12px;
+}
+
+/* Factual Drift Callout */
+.drift-callout {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.06) 0%, rgba(12, 19, 34, 0.9) 52%, rgba(56, 189, 248, 0.07) 100%);
+}
+
+.drift-callout p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #e2e8f0;
+  max-width: 78ch;
+}
+
+.drift-callout-btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(56, 189, 248, 0.10);
+  color: var(--cyan-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.drift-callout-btn:hover {
+  color: var(--text-bright);
+  background: rgba(56, 189, 248, 0.18);
+}
+
+/* Architecture 4-Card Flow */
+.pipe-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  position: relative;
+}
+
+.pipe-card {
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.72) 0%, rgba(10, 15, 28, 0.90) 100%);
+  padding: 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.pipe-card:hover {
+  border-color: rgba(56, 189, 248, 0.36);
+  transform: translateY(-2px);
+}
+
+.pipe-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pipe-num {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--cyan-soft);
+  background: rgba(56, 189, 248, 0.10);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.pipe-card:nth-child(3) .pipe-num {
+  color: var(--amber-soft);
+  background: rgba(245, 158, 11, 0.10);
+  border-color: rgba(245, 158, 11, 0.28);
+}
+.pipe-card:nth-child(4) .pipe-num {
+  color: var(--emerald-soft);
+  background: rgba(16, 185, 129, 0.10);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.pipe-arrow {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.pipe-card h3 {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-bright);
+  line-height: 1.25;
+}
+
+.pipe-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.pipe-crate {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.invariants-row {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.inv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(12, 19, 34, 0.72);
+  font-size: 12.5px;
+  color: #cbd5e1;
+}
+.inv-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--emerald);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* Install & CLI Section */
+.install-card {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hi);
+  background: var(--bg-elev);
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+}
+
+.install-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: rgba(15, 23, 42, 0.8);
+  border-bottom: 1px solid var(--border);
+}
+
+.install-tabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(6, 10, 20, 0.85);
+  border: 1px solid var(--border);
+}
+
+.inst-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.inst-tab:hover { color: var(--text-bright); }
+.inst-tab.active {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--text-bright);
+}
+
+.inst-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  background: #070b15;
+  border-bottom: 1px solid var(--border);
+}
+
+.inst-cmd {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--text-bright);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.inst-prompt {
+  color: var(--cyan);
+  margin-right: 10px;
+  user-select: none;
+}
+
 .copy-btn {
-  background: #0f172a; color: #cbd5e1; border: 1px solid #334155; border-radius: 6px;
-  padding: 5px 10px; font-size: 12px; cursor: pointer; font-family: inherit;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hi);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
-.copy-btn:hover { border-color: var(--cyan); color: #f8fafc; }
-.hero-banner {
-  border-radius: 14px; overflow: hidden; border: 1px solid var(--border-hi);
-  box-shadow: 0 20px 60px rgba(0,0,0,0.55); background: #0d1117;
+.copy-btn:hover {
+  border-color: var(--cyan);
+  color: var(--text-bright);
 }
-.hero-banner img { width: 100%; height: auto; display: block; }
-.cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
-.btn {
-  display: inline-block; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
-  border: 1px solid var(--border-hi); background: var(--card); color: #e2e8f0;
+
+.cli-body {
+  padding: 20px 22px;
+  background: #060a14;
+  overflow-x: auto;
 }
-.btn-primary { background: linear-gradient(135deg, #0891b2, #0284c7); border-color: #38bdf8; color: #f8fafc; }
-.btn:hover { text-decoration: none; border-color: var(--cyan); }
-.section { margin-top: 38px; }
-.section-head {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
-  gap: 12px; margin-bottom: 14px;
+
+.cli-body pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12.8px;
+  line-height: 1.72;
+  color: #e2e8f0;
 }
-.section h2 { font-size: 20px; margin: 0; color: #f8fafc; letter-spacing: -0.015em; }
-.section-sub { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
-.tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.tab {
-  background: var(--surface); color: #cbd5e1; border: 1px solid var(--border-hi);
-  border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+
+.tok-c { color: #64748b; }
+.tok-cmd { color: #7dd3fc; }
+.tok-flag { color: #fcd34d; }
+
+.install-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: rgba(15, 23, 42, 0.52);
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
 }
-.tab.active { background: rgba(34,211,238,0.16); color: #67e8f9; border-color: var(--cyan); }
-.viewer {
-  border-radius: 14px; overflow: hidden; border: 1px solid var(--border-hi);
-  background: #020617; box-shadow: 0 24px 64px rgba(0,0,0,0.6);
+
+.install-meta-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
 }
-.viewer-bar {
-  display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  padding: 10px 16px; background: #0f172a; border-bottom: 1px solid var(--border);
-  font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted);
+
+/* Footer */
+.footer {
+  margin-top: 76px;
+  border-top: 1px solid var(--border);
+  background: rgba(6, 10, 20, 0.6);
+  padding: 32px 0 42px;
 }
-.dots { display: flex; gap: 7px; flex-shrink: 0; white-space: nowrap; }
-.dots span { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-#viewerUrl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-tag { flex-shrink: 0; white-space: nowrap; }
-.viewer iframe { width: 100%; height: 780px; border: 0; display: block; background: #020617; }
-.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-@media (max-width: 960px) { .gallery { grid-template-columns: 1fr; } }
-.gcard {
-  display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border);
-  border-radius: 12px; overflow: hidden; transition: border-color 0.15s ease;
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  font-size: 13px;
+  color: var(--muted);
 }
-.gcard:hover { border-color: var(--cyan); text-decoration: none; }
-.gcard img { width: 100%; height: auto; display: block; border-bottom: 1px solid var(--border); }
-.gcard-body { padding: 14px 16px; }
-.gcard-title { font-size: 14px; font-weight: 700; color: #f8fafc; margin-bottom: 4px; }
-.gcard-desc { font-size: 12.5px; color: var(--muted); margin: 0; }
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
-.fig-card {
-  background: #0d1117; border: 1px solid var(--border); border-radius: 12px;
-  padding: 14px; overflow: hidden;
+
+.footer-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
-.fig-card img { width: 100%; height: auto; display: block; border-radius: 8px; }
-.fig-cap { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
-.cli-panel {
-  background: #0d1117; border: 1px solid var(--border); border-radius: 12px;
-  padding: 18px 20px; overflow-x: auto;
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
 }
-.cli-panel pre {
-  margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px; line-height: 1.65; color: #e2e8f0;
+.footer-links a { color: #cbd5e1; }
+.footer-links a:hover { color: var(--cyan-soft); }
+
+.sep-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--dim);
+  display: inline-block;
+  vertical-align: middle;
 }
-.foot {
-  margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border);
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
-  font-size: 12.5px; color: var(--muted);
+
+/* Floating Tooltip */
+.chart-tooltip {
+  position: fixed;
+  z-index: 120;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.1s ease, transform 0.1s ease;
+  background: rgba(8, 13, 24, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.58);
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text);
+  max-width: 280px;
+}
+.chart-tooltip.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.tt-head {
+  font-weight: 700;
+  color: var(--text-bright);
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.tt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.tt-k { color: var(--muted); }
+.tt-v { color: var(--text-bright); font-weight: 600; }
+
+/* Responsive */
+@media (max-width: 1024px) {
+  .hero-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  .hero {
+    padding: 40px 0 48px;
+  }
+  .pipe-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .inter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .nav-links { display: none; }
+  .kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mech-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mode-short { display: none; }
+.mode-full { display: inline; }
+@media (max-width: 560px) {
+  .mode-short { display: inline; }
+  .mode-full { display: none; }
+  .container, .topbar-inner { padding: 0 16px; }
+  .ver-pill { display: none; }
+  .gh-nav-link { display: none; }
+  .hero h1 { font-size: 36px; }
+  .hero-pitch { font-size: 15px; }
+  .hero-stats { gap: 12px; }
+  .hstat-val { font-size: 18px; }
+  .hstat-lbl { font-size: 11px; }
+  .mode-btn { font-size: 11px; padding: 7px 4px; }
+  .pipe-grid { grid-template-columns: 1fr; }
+  .explorer-body { padding: 16px 14px 18px; }
+  .win-chrome { padding: 10px 12px; }
+  .explorer-tabs-bar { padding: 12px 14px; }
+  .kpi-box { padding: 12px; }
+  .kpi-val { font-size: 20px; }
+  .section { padding-top: 56px; }
+  .canvas-stage { min-height: 240px; }
+  .canvas-overlay-tl, .canvas-overlay-br { font-size: 9px; padding: 3px 6px; }
+  .canvas-overlay-tl { top: 8px; left: 8px; }
+  .canvas-overlay-br { bottom: 8px; right: 8px; }
+  .optical-title { font-size: 10.5px; }
+  .optical-badge { font-size: 9.5px; padding: 2px 7px; }
+  .pill-btn { padding: 11px 18px; font-size: 13.5px; }
 }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <nav class="nav">
-    <div class="brand">
-      <span class="brand-dot"></span>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="13" fill="none" stroke="#38bdf8" stroke-width="1.8" opacity="0.85"/>
+        <circle cx="16" cy="16" r="6.5" fill="none" stroke="#94a3b8" stroke-width="1.2" opacity="0.55"/>
+        <path d="M7 7 C13 12, 19 20, 25 25" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M25 7 C19 12, 13 20, 7 25" fill="none" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="16" cy="16" r="2.2" fill="#38bdf8"/>
+      </svg>
       <span>schlieren</span>
       <span class="ver-pill">v0.5.1</span>
-    </div>
-    <div class="nav-links">
-      <a href="demo_card.html">Diff Card</a>
-      <a href="trajectory_demo.html">Trajectory Card</a>
-      <a href="interference_demo.html">LoRA Interference</a>
-      <a href="https://github.com/david-engelmann/schlieren">GitHub</a>
-      <a href="https://crates.io/crates/schlieren">crates.io</a>
-      <a href="https://pypi.org/project/schlieren/">PyPI</a>
-      <a href="https://docs.rs/schlieren-core">docs.rs</a>
-    </div>
-  </nav>
+    </a>
 
-  <header class="hero">
-    <div>
-      <div class="kicker">Zero-Copy Rust Core &middot; PyTorch GPU Audits &middot; Ed25519</div>
-      <h1>See inside every post-training update.</h1>
-      <p>
-        Named after Schlieren optical imaging, <strong>schlieren</strong> renders invisible weight
-        drift across <code>Qwen3/3.5</code>, <code>Gemma 4</code>, <code>Ministral</code>,
-        <code>Apertus</code>, <code>gpt-oss</code>, and <code>Inkling-2-Mini</code> &mdash;
-        intruder dimensions, TV vs. Pinsker KL gaps (up to 15.1x), and LoRA interference &mdash;
-        into zero-CDN HTML5 cards, <code>trialproof</code> diff JSON, and Ed25519
-        <code>MechEval</code> attestations.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="#live-viewer">Explore Live Dashboards</a>
-        <a class="btn" href="https://github.com/david-engelmann/schlieren">View on GitHub</a>
-        <a class="btn" href="https://github.com/david-engelmann/schlieren/releases/tag/v0.5.1">Release v0.5.1</a>
-      </div>
-    </div>
-    <div class="install-grid">
-      <div class="hero-banner">
-        <img src="assets/schlieren-banner.jpg" alt="schlieren optical interferometer banner">
-      </div>
-      <div class="install-box">
-        <code>cargo install schlieren</code>
-        <button class="copy-btn" type="button" data-copy="cargo install schlieren">Copy</button>
-      </div>
-      <div class="install-box">
-        <code>pip install "schlieren[gpu]"</code>
-        <button class="copy-btn" type="button" data-copy='pip install "schlieren[gpu]"'>Copy</button>
-      </div>
-    </div>
-  </header>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#diagnostics" data-jump-tab="spectrum">Diagnostics</a>
+      <a href="#diagnostics" data-jump-tab="pinsker">Pinsker</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#install">Install</a>
+    </nav>
 
-  <section class="section" id="live-viewer">
-    <div class="section-head">
-      <div>
-        <h2>Interactive Live Dashboards</h2>
-        <p class="section-sub">Switch tabs to inspect zero-CDN HTML5 reports made from example data generated by <code>examples/demo_diff.py</code>.</p>
-      </div>
-      <div class="tabs">
-        <button class="tab active" type="button" data-src="demo_card.html" data-url="schlieren.durer.online/demo_card.html">Model Diff Card</button>
-        <button class="tab" type="button" data-src="trajectory_demo.html" data-url="schlieren.durer.online/trajectory_demo.html">Trajectory (TV vs. Pinsker)</button>
-        <button class="tab" type="button" data-src="interference_demo.html" data-url="schlieren.durer.online/interference_demo.html">LoRA Interference</button>
-        <a class="btn" id="openFull" href="demo_card.html" target="_blank" rel="noopener">Open Fullscreen</a>
-      </div>
+    <div class="nav-actions">
+      <a class="gh-nav-link" href="https://github.com/david-engelmann/schlieren">GitHub</a>
+      <button class="motion-btn" id="motionToggle" type="button" aria-pressed="false">
+        <span class="motion-dot" aria-hidden="true"></span>
+        <span id="motionLabel">Pause motion</span>
+      </button>
     </div>
-    <div class="viewer">
-      <div class="viewer-bar">
-        <div class="dots">
-          <span style="background:#f43f5e"></span>
-          <span style="background:#f59e0b"></span>
-          <span style="background:#10b981"></span>
-        </div>
-        <span id="viewerUrl">schlieren.durer.online/demo_card.html</span>
-        <span class="viewer-tag">zero-CDN &middot; offline</span>
-      </div>
-      <iframe id="cardFrame" src="demo_card.html" title="schlieren interactive dashboard"></iframe>
-    </div>
-  </section>
+  </div>
+</header>
 
-  <section class="section">
-    <div class="section-head">
-      <div>
-        <h2>Dashboard Gallery</h2>
-        <p class="section-sub">Every card is a single self-contained HTML5 file with embedded JSON export and inline SVG charts.</p>
-      </div>
-    </div>
-    <div class="gallery">
-      <a class="gcard" href="demo_card.html">
-        <img src="assets/money-shot-diff-card.png" alt="schlieren Model Diff Card preview">
-        <div class="gcard-body">
-          <div class="gcard-title">Model Diff Card</div>
-          <p class="gcard-desc">Spectral &amp; Frobenius norms, stable rank, intruder scores, GMT-Hybrid invariants, K-FAC IGS, Linear CKA, and Ed25519 badge.</p>
+<main id="top">
+  <section class="hero">
+    <div class="container">
+      <div class="hero-grid">
+        <div>
+          <div class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>White-Box Weight Diagnostics</span>
+          </div>
+          <h1>
+            See inside every
+            <span class="grad-text">post-training update.</span>
+          </h1>
+          <p class="hero-pitch">
+            Inspired by Schlieren optical imaging, schlieren reveals invisible weight drift,
+            intruder dimensions, TV-vs-Pinsker gaps, and multi-round LoRA interference across
+            open-weight checkpoints including Qwen3, Gemma 4, Ministral, Apertus, gpt-oss,
+            and Inkling-2-Mini. A zero-copy Rust core pairs with optional PyTorch GPU audits
+            to emit offline HTML5 cards and Ed25519 v2 attestations.
+          </p>
+          <div class="cta-row">
+            <a class="pill-btn pill-primary" href="#diagnostics">Explore live diagnostics</a>
+            <a class="pill-btn pill-secondary" href="https://github.com/david-engelmann/schlieren">View on GitHub</a>
+          </div>
+          <div class="hero-stats" aria-label="Key characteristics">
+            <div class="hstat">
+              <div class="hstat-val cyan">15.1x</div>
+              <div class="hstat-lbl">Peak TV vs Pinsker gap</div>
+            </div>
+            <div class="hstat">
+              <div class="hstat-val amber">0</div>
+              <div class="hstat-lbl">Runtime CDNs required</div>
+            </div>
+            <div class="hstat">
+              <div class="hstat-val">Ed25519</div>
+              <div class="hstat-lbl">v2 signed attestations</div>
+            </div>
+          </div>
         </div>
-      </a>
-      <a class="gcard" href="trajectory_demo.html">
-        <img src="assets/money-shot-trajectory.png" alt="schlieren Trajectory Card preview">
-        <div class="gcard-body">
-          <div class="gcard-title">Trajectory Card (TV vs. Pinsker KL)</div>
-          <p class="gcard-desc">Path tortuosity, measured mean TV vs. Pinsker sqrt(KL / 2) gap (mean 7.51x), TV caps, and round cosine heatmap.</p>
-        </div>
-      </a>
-      <a class="gcard" href="interference_demo.html">
-        <img src="assets/money-shot-interference.png" alt="schlieren LoRA Chain Interference Card preview">
-        <div class="gcard-body">
-          <div class="gcard-title">LoRA Chain Interference Card</div>
-          <p class="gcard-desc">Exact factorized cos(Delta_r, Delta_r-1), undone share, output subspace overlap, principal angles, and drift efficiency.</p>
-        </div>
-      </a>
-    </div>
-  </section>
 
-  <section class="section">
-    <div class="section-head">
-      <div>
-        <h2>Architecture &amp; Compounding Discovery</h2>
-        <p class="section-sub">Pure Rust CPU geometry paired with optional PyTorch GPU curvature and causal circuit audits.</p>
-      </div>
-    </div>
-    <div class="two-col">
-      <div class="fig-card">
-        <img src="assets/architecture-dark.png" alt="schlieren architecture diagram">
-        <div class="fig-cap">Four-stage pipeline from safetensors/GGUF/LoRA checkpoints to zero-CDN HTML5 cards and Ed25519 attestations.</div>
-      </div>
-      <div class="fig-card">
-        <img src="assets/tv-vs-pinsker-dark.png" alt="Measured TV vs Pinsker KL upper bound chart">
-        <div class="fig-cap">In four single-round runs on Qwen3-0.6B the measured drift was 6.8x to 8.2x below the bound. In the two fourth-round runs it was 4.3x and 6.7x below.</div>
+        <div class="optical-card">
+          <div class="optical-head">
+            <div class="optical-title">
+              <span class="motion-dot" aria-hidden="true"></span>
+              <span>live-interferometer</span>
+            </div>
+            <span class="optical-badge">Schematic optical field</span>
+          </div>
+          <div class="canvas-stage">
+            <canvas id="schlierenCanvas" aria-label="Animated Schlieren optical interference visualizer"></canvas>
+            <div class="canvas-overlay-tl" id="fieldModeTag">MODE: ORTHOGONAL</div>
+            <div class="canvas-overlay-br" id="fieldStateTag">LAMINAR PHASE</div>
+          </div>
+          <div class="optical-controls">
+            <div class="mode-switch" role="tablist" aria-label="Optical field modes">
+              <button class="mode-btn active" type="button" role="tab" aria-selected="true" data-mode="orthogonal"><span class="mode-full">Orthogonal Update</span><span class="mode-short">Orthogonal</span></button>
+              <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="intruder"><span class="mode-full">Intruder Drift</span><span class="mode-short">Intruder</span></button>
+              <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="interference"><span class="mode-full">LoRA Interference</span><span class="mode-short">Interference</span></button>
+            </div>
+            <p class="mode-caption" id="modeCaption">
+              Phase-matched laminar wavefronts with uniform refraction: updates sit cleanly inside the baseline subspace with minimal cross-layer distortion.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="section">
-    <div class="section-head">
-      <div>
-        <h2>60-Second CLI Quickstart</h2>
-        <p class="section-sub">Works identically via the native Rust binary (<code>schlieren</code>) or Python CLI (<code>python -m schlieren</code>).</p>
+  <section class="section" id="diagnostics">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Interactive Explorer</div>
+          <h2 class="section-title">Native optical diff workbench</h2>
+          <p class="section-sub">
+            Inspect layerwise singular spectra, verified Durer TV-vs-Pinsker drift bounds, and
+            multi-round LoRA cosine interference directly in the page with zero nested scrollbars.
+          </p>
+        </div>
       </div>
-    </div>
-    <div class="cli-panel">
-<pre># 1. Diff two checkpoints (safetensors or GGUF) or a PEFT LoRA / DoRA adapter
-schlieren diff ./base_model ./candidate_or_lora --json diff.json --html card.html --summary
 
-# 2. Diagnose exact factorized interference across compounded LoRA rounds
-schlieren interference --adapters ./round_1 ./round_2 ./round_3 --json inter.json --html interference.html
+      <div class="explorer-window">
+        <div class="win-chrome">
+          <div class="win-left">
+            <div class="win-dots" aria-hidden="true">
+              <span class="dot-r"></span>
+              <span class="dot-y"></span>
+              <span class="dot-g"></span>
+            </div>
+            <div class="win-path" id="winPath">schlieren.durer.online / demo_card</div>
+          </div>
+          <div class="win-right">
+            <span class="data-badge example" id="winDataBadge">Example data</span>
+            <a class="standalone-link" id="standaloneLink" href="demo_card.html" target="_blank" rel="noopener">Open standalone offline card</a>
+          </div>
+        </div>
 
-# 3. Trajectory card with TV vs. Pinsker KL gap and round cosine heatmap
-schlieren trajectory ./base ./step_1 ./step_2 --drift-metrics drift.json --interference inter.json --html trajectory.html
+        <div class="explorer-tabs-bar">
+          <div class="tab-group" role="tablist" aria-label="Diagnostic explorer views">
+            <button class="exp-tab active" type="button" role="tab" aria-selected="true" data-tab="spectrum">Weight-Diff Spectrum</button>
+            <button class="exp-tab" type="button" role="tab" aria-selected="false" data-tab="pinsker">TV vs. Pinsker Trajectory</button>
+            <button class="exp-tab" type="button" role="tab" aria-selected="false" data-tab="matrix">LoRA Interference Matrix</button>
+          </div>
 
-# 4. Emit and verify a native durer-mech-eval-v1 Ed25519 attestation (requires mechanistic audit)
-schlieren keygen --out mecheval.sk
-schlieren attest --report merged_audit.json --key mecheval.sk --format durer-mech-v1 --out durer_mech.json
-schlieren verify --attestation durer_mech.json</pre>
+          <div class="sub-toggle" id="specSubToggle" aria-label="Spectrum metric view">
+            <button class="sub-btn active" type="button" data-spec-view="norms">Norms</button>
+            <button class="sub-btn" type="button" data-spec-view="cka">Linear CKA</button>
+          </div>
+
+          <div class="sub-toggle" id="pinskerSubToggle" style="display:none" aria-label="Pinsker run filter">
+            <button class="sub-btn active" type="button" data-pin-filter="all">All 9 runs</button>
+            <button class="sub-btn" type="button" data-pin-filter="multi">Multi-model</button>
+            <button class="sub-btn" type="button" data-pin-filter="q06">0.6B series</button>
+          </div>
+
+          <div class="sub-toggle" id="matrixSubToggle" style="display:none" aria-label="Matrix round preset">
+            <button class="sub-btn active" type="button" data-mat-mode="six">6-round preview</button>
+            <button class="sub-btn" type="button" data-mat-mode="three">3-round demo</button>
+          </div>
+        </div>
+
+        <div class="explorer-body">
+          <!-- Tab 1: Weight-Diff Spectrum -->
+          <div class="tab-panel active" id="panel-spectrum" role="tabpanel">
+            <div class="note-strip example">
+              <span><strong>Example data</strong> - Synthetic 12-layer preview; open standalone card for full tensor table &amp; JSON export.</span>
+              <span class="mono">arch: qwen3_hybrid_preview</span>
+            </div>
+
+            <div class="kpi-row">
+              <div class="kpi-box">
+                <div class="kpi-lbl">Max Spectral ||dW||_2</div>
+                <div class="kpi-val cyan" id="kpiMaxSpec">0.1358</div>
+                <div class="kpi-sub">Peak at Layer 8 (MoE)</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Global Frobenius ||dW||_F</div>
+                <div class="kpi-val" id="kpiGlobalFrob">0.2983</div>
+                <div class="kpi-sub">Across 12 preview layers</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Mean Linear CKA</div>
+                <div class="kpi-val amber" id="kpiMeanCka">0.9580</div>
+                <div class="kpi-sub">Min 0.9210 at Layer 11</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Gate Verdict</div>
+                <div class="kpi-val emerald">PASS</div>
+                <div class="kpi-sub">Ed25519 v2 schema ready</div>
+              </div>
+            </div>
+
+            <div class="chart-surface">
+              <div class="chart-head">
+                <div class="chart-title" id="specChartTitle">Layerwise Spectral &amp; Frobenius Drift Profile</div>
+                <div class="legend-row" id="specLegend">
+                  <span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>DeltaNet / linear</span>
+                  <span class="leg-item"><span class="leg-swatch" style="background:#f59e0b"></span>Full attention / MoE</span>
+                  <span class="leg-item"><span class="leg-line" style="background:#fb7185"></span>Frobenius ||dW||_F</span>
+                </div>
+              </div>
+              <svg id="specChartSvg" class="svg-chart" viewBox="0 0 920 270" role="img" aria-label="Layerwise spectral norm, Frobenius norm, and Linear CKA preview chart"></svg>
+            </div>
+
+            <div class="mech-strip" aria-label="Mechanistic preview badges from demo_card.html">
+              <div class="mech-pill">
+                <span class="mech-pill-name">K-FAC Fisher-Rao IGS (demo_card)</span>
+                <span class="mech-pill-val">0.0148 PASS</span>
+              </div>
+              <div class="mech-pill">
+                <span class="mech-pill-name">5-step EAP-IG causal CPR</span>
+                <span class="mech-pill-val">0.9870 PASS</span>
+              </div>
+              <div class="mech-pill">
+                <span class="mech-pill-name">PVG Goodhart gap</span>
+                <span class="mech-pill-val">0.0150 PASS</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: TV vs. Pinsker Trajectory -->
+          <div class="tab-panel" id="panel-pinsker" role="tabpanel">
+            <div class="note-strip verified">
+              <span><strong>Verified Durer runs</strong> - Measured mean TV vs. Pinsker sqrt(KL / 2). Peak trialproof sweep gap: 15.1x on Qwen3-8B.</span>
+              <span class="mono">512 anchor prompts</span>
+            </div>
+
+            <div class="kpi-row">
+              <div class="kpi-box">
+                <div class="kpi-lbl">Runs Shown</div>
+                <div class="kpi-val" id="pinKpiCount">9</div>
+                <div class="kpi-sub">Archived Durer points</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Max Looseness Gap</div>
+                <div class="kpi-val amber" id="pinKpiMax">12.11x</div>
+                <div class="kpi-sub" id="pinKpiMaxSub">gemma-4-12B-it open-v1</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Mean Looseness Gap</div>
+                <div class="kpi-val cyan" id="pinKpiMean">7.89x</div>
+                <div class="kpi-sub">Pinsker / measured TV</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Cap Vetoes Caught</div>
+                <div class="kpi-val rose" id="pinKpiVeto">1</div>
+                <div class="kpi-sub">r4_rescue: 0.0719 &gt; 0.068</div>
+              </div>
+            </div>
+
+            <div class="chart-surface">
+              <div class="chart-head">
+                <div class="chart-title">Measured Mean TV vs. Pinsker KL Upper Bound sqrt(KL / 2)</div>
+                <div class="legend-row">
+                  <span class="leg-item"><span class="leg-dot" style="background:#10b981"></span>Measured TV (pass)</span>
+                  <span class="leg-item"><span class="leg-dot" style="background:#f43f5e"></span>TV &gt; 0.068 cap</span>
+                  <span class="leg-item"><span class="leg-dot" style="background:#f59e0b"></span>Pinsker sqrt(KL / 2)</span>
+                  <span class="leg-item"><span class="leg-line" style="border-top:2px dashed #fb7185"></span>Cap 0.068 / 0.205</span>
+                </div>
+              </div>
+              <svg id="pinskerChartSvg" class="svg-chart dumbbell-svg" viewBox="0 0 980 470" role="img" aria-label="Horizontal dumbbell chart comparing measured TV against Pinsker KL upper bounds across nine Durer runs"></svg>
+            </div>
+          </div>
+
+          <!-- Tab 3: LoRA Interference Matrix -->
+          <div class="tab-panel" id="panel-matrix" role="tabpanel">
+            <div class="note-strip example">
+              <span><strong>Example data</strong> - Factorized LoRA cosine preview. Switch to 3-round demo to match interference_demo.html verbatim.</span>
+              <span class="mono">cos(Delta_i, Delta_j)</span>
+            </div>
+
+            <div class="kpi-row">
+              <div class="kpi-box">
+                <div class="kpi-lbl">Mean Off-Diag Cos</div>
+                <div class="kpi-val cyan" id="matKpiMean">+0.1490</div>
+                <div class="kpi-sub">Pairwise update alignment</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Min Off-Diag Cos</div>
+                <div class="kpi-val rose" id="matKpiMin">-0.3400</div>
+                <div class="kpi-sub">Strongest undoing pair</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Undoing Pairs (&lt; 0)</div>
+                <div class="kpi-val amber" id="matKpiNeg">5 / 15</div>
+                <div class="kpi-sub">Upper triangle pairs</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-lbl">Constructive Max</div>
+                <div class="kpi-val emerald" id="matKpiMax">+0.7400</div>
+                <div class="kpi-sub">Highest synergy pair</div>
+              </div>
+            </div>
+
+            <div class="inter-grid">
+              <div class="chart-surface">
+                <div class="chart-head">
+                  <div class="chart-title" id="matChartTitle">Round-to-Round Cosine Similarity Heatmap</div>
+                  <div class="legend-row">
+                    <span class="leg-item">Hover any cell to inspect pair</span>
+                  </div>
+                </div>
+                <svg id="matrixChartSvg" class="svg-chart" viewBox="0 0 540 460" role="img" aria-label="Interactive cosine similarity heatmap for multi-round LoRA adapters"></svg>
+              </div>
+
+              <div class="inter-side">
+                <div class="inter-card">
+                  <h3>Selected pair inspector</h3>
+                  <p>Move across the heatmap to inspect exact factorized alignment without materializing dense B @ A matrices.</p>
+                  <div class="pair-readout">
+                    <div>
+                      <div class="kpi-lbl" id="pairLabel">R1 vs R4</div>
+                      <div style="font-size:12px;color:#94a3b8;margin-top:2px" id="pairRegime">Undoing update direction</div>
+                    </div>
+                    <div class="mono" id="pairVal" style="font-size:24px;font-weight:700;color:#fb7185">-0.3400</div>
+                  </div>
+                </div>
+
+                <div class="inter-card">
+                  <h3>Diverging phase scale</h3>
+                  <p>Negative cosine exposes rounds that partially cancel earlier progress; values near zero sit orthogonal in weight space.</p>
+                  <div class="scale-bar" aria-hidden="true"></div>
+                  <div class="scale-labels">
+                    <span>-1.0 undoing</span>
+                    <span>0.0 orthogonal</span>
+                    <span>+1.0 constructive</span>
+                  </div>
+                </div>
+
+                <div class="inter-card">
+                  <h3>Why factorized math matters</h3>
+                  <p>By operating directly on low-rank factors, schlieren computes exact cos(Delta_r, Delta_{r-1}), undone share, output subspace overlap, and principal angles in milliseconds on CPU.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="drift-callout" id="pinsker">
+        <p>
+          In four single-round runs on Qwen3-0.6B the measured drift was 6.8x to 8.2x below the bound. In the two fourth-round runs it was 4.3x and 6.7x below.
+        </p>
+        <button class="drift-callout-btn" type="button" id="openPinskerBtn">Inspect TV vs. Pinsker chart</button>
+      </div>
     </div>
   </section>
 
-  <footer class="foot">
-    <span>schlieren &middot; Apache-2.0 License &middot; David Engelmann</span>
-    <span><a href="https://github.com/david-engelmann/hardground">hardground</a> &middot; <a href="https://durer.online/">durer</a> &middot; <a href="https://drypoint.durer.online/">drypoint</a> &middot; <a href="https://trialproof.dev/">trialproof</a></span>
-    <span>Zero external CDN requests &middot; Strictly ASCII source</span>
-  </footer>
-</div>
+  <section class="section" id="architecture">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Architecture</div>
+          <h2 class="section-title">Four deterministic stages, zero guesswork</h2>
+          <p class="section-sub">
+            Pure-Rust CPU geometry runs anywhere with zero C or BLAS dependencies, while optional
+            PyTorch GPU hooks attach curvature and causal circuit audits into the same signed receipt.
+          </p>
+        </div>
+      </div>
+
+      <div class="pipe-grid">
+        <article class="pipe-card">
+          <div class="pipe-step">
+            <span class="pipe-num">01</span>
+            <span class="pipe-arrow">-&gt;</span>
+          </div>
+          <h3>Load Safetensors</h3>
+          <p>Zero-copy memmap2 streaming for single and sharded safetensors, GGUF v2/v3, PEFT LoRA, rsLoRA, DoRA, and remote HF Hub Range headers.</p>
+          <div class="pipe-crate">safetensors / gguf / peft</div>
+        </article>
+
+        <article class="pipe-card">
+          <div class="pipe-step">
+            <span class="pipe-num">02</span>
+            <span class="pipe-arrow">-&gt;</span>
+          </div>
+          <h3>Geometry &amp; SVD</h3>
+          <p>Parallel std::thread::scope diffing, exact factorized QR and Jacobi SVD, intruder scores, GMT-Hybrid invariants, and LoRA interference.</p>
+          <div class="pipe-crate">schlieren-core</div>
+        </article>
+
+        <article class="pipe-card">
+          <div class="pipe-step">
+            <span class="pipe-num">03</span>
+            <span class="pipe-arrow">-&gt;</span>
+          </div>
+          <h3>PyTorch Circuit Audits</h3>
+          <p>Optional CUDA hooks attach K-FAC Fisher-Rao IGS, 5-step EAP-IG causal patching, Delta-Crosscoder with MNEME, PVG, and Linear CKA.</p>
+          <div class="pipe-crate">schlieren.backends</div>
+        </article>
+
+        <article class="pipe-card">
+          <div class="pipe-step">
+            <span class="pipe-num">04</span>
+            <span class="pipe-arrow">OUT</span>
+          </div>
+          <h3>Ed25519 v2 + HTML Card</h3>
+          <p>Emit single-file zero-CDN ASCII HTML5 cards, trialproof diff JSON, verify_strict Ed25519 v2 attestations, and durer-mech-v1 witnesses.</p>
+          <div class="pipe-crate">schlieren-report / cli</div>
+        </article>
+      </div>
+
+      <div class="invariants-row" aria-label="Security and numeric invariants">
+        <span class="inv-chip"><span class="inv-dot" aria-hidden="true"></span>Fail-closed NaN/Inf across 6 dtypes</span>
+        <span class="inv-chip"><span class="inv-dot" aria-hidden="true"></span>Sharded path-traversal guard</span>
+        <span class="inv-chip"><span class="inv-dot" aria-hidden="true"></span>Mode 0600 Ed25519 key enforcement</span>
+        <span class="inv-chip"><span class="inv-dot" aria-hidden="true"></span>Zero external CDN requests</span>
+        <span class="inv-chip"><span class="inv-dot" aria-hidden="true"></span>Strictly ASCII source</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Install &amp; CLI</div>
+          <h2 class="section-title">From checkpoint to signed card in 60 seconds</h2>
+          <p class="section-sub">
+            Run the native Rust binary or the matching Python package built on the same PyO3 core.
+          </p>
+        </div>
+      </div>
+
+      <div class="install-card">
+        <div class="install-top">
+          <div class="install-tabs" role="tablist" aria-label="Install method">
+            <button class="inst-tab active" type="button" role="tab" aria-selected="true" data-inst="cargo">cargo install schlieren</button>
+            <button class="inst-tab" type="button" role="tab" aria-selected="false" data-inst="pip">pip install "schlieren[gpu]"</button>
+          </div>
+          <span class="mono" style="font-size:12px;color:#94a3b8" id="instNote">Native Rust CLI &amp; library crates (Apache-2.0)</span>
+        </div>
+
+        <div class="inst-cmd-row">
+          <div class="inst-cmd"><span class="inst-prompt">$</span><span id="instCmdText">cargo install schlieren</span></div>
+          <button class="copy-btn" type="button" id="copyInstBtn">Copy</button>
+        </div>
+
+        <div class="cli-body">
+<pre><span class="tok-c"># 1. Diff two checkpoints (safetensors or GGUF) or a PEFT LoRA / DoRA adapter</span>
+<span class="tok-cmd">schlieren diff</span> ./base_model ./candidate_or_lora <span class="tok-flag">--json</span> diff.json <span class="tok-flag">--html</span> card.html <span class="tok-flag">--summary</span>
+
+<span class="tok-c"># 2. Measure exact factorized interference across compounded LoRA rounds</span>
+<span class="tok-cmd">schlieren interference</span> <span class="tok-flag">--adapters</span> ./round_1 ./round_2 ./round_3 <span class="tok-flag">--json</span> inter.json <span class="tok-flag">--html</span> interference.html
+
+<span class="tok-c"># 3. Render trajectory card with TV vs. Pinsker KL gap and cosine heatmap</span>
+<span class="tok-cmd">schlieren trajectory</span> ./base ./step_1 ./step_2 <span class="tok-flag">--drift-metrics</span> drift.json <span class="tok-flag">--interference</span> inter.json <span class="tok-flag">--html</span> trajectory.html
+
+<span class="tok-c"># 4. Sign and verify a durer-mech-v1 Ed25519 attestation (requires a real mechanistic audit)</span>
+<span class="tok-cmd">schlieren keygen</span> <span class="tok-flag">--out</span> mecheval.sk
+<span class="tok-cmd">schlieren attest</span> <span class="tok-flag">--report</span> merged_audit.json <span class="tok-flag">--key</span> mecheval.sk <span class="tok-flag">--format</span> durer-mech-v1 <span class="tok-flag">--out</span> durer_mech.json
+<span class="tok-cmd">schlieren verify</span> <span class="tok-flag">--attestation</span> durer_mech.json</pre>
+        </div>
+
+        <div class="install-meta">
+          <span>CPU-only Python wheels: <code class="mono" style="color:#e2e8f0">pip install schlieren</code></span>
+          <div class="install-meta-links">
+            <a href="https://crates.io/crates/schlieren">crates.io</a>
+            <a href="https://pypi.org/project/schlieren/">PyPI</a>
+            <a href="https://docs.rs/schlieren-core">docs.rs</a>
+            <a href="https://github.com/david-engelmann/schlieren/releases/tag/v0.5.1">Release v0.5.1</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <div class="footer-inner">
+      <div class="footer-left">
+        <strong style="color:#f8fafc">schlieren</strong>
+        <span class="sep-dot" aria-hidden="true"></span>
+        <span>Apache-2.0</span>
+        <span class="sep-dot" aria-hidden="true"></span>
+        <span>David Engelmann</span>
+        <span class="sep-dot" aria-hidden="true"></span>
+        <span>Zero external CDN requests</span>
+        <span class="sep-dot" aria-hidden="true"></span>
+        <span>Strictly ASCII source</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://durer.online/">durer.online</a>
+        <a href="https://trialproof.dev/">trialproof.dev</a>
+        <a href="https://drypoint.durer.online/">drypoint.durer.online</a>
+        <a href="https://github.com/david-engelmann/hardground">hardground</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<div class="chart-tooltip" id="tooltip" role="status" aria-live="polite"></div>
+
 <script>
 (function () {
-  var tabs = document.querySelectorAll('.tab');
-  var frame = document.getElementById('cardFrame');
-  var urlEl = document.getElementById('viewerUrl');
-  var openFull = document.getElementById('openFull');
-  tabs.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      tabs.forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      var src = btn.getAttribute('data-src');
-      frame.src = src;
-      urlEl.textContent = btn.getAttribute('data-url');
-      openFull.href = src;
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var tooltip = document.getElementById('tooltip');
+
+  function svgEl(tag, attrs, text) {
+    var el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        el.setAttribute(k, String(attrs[k]));
+      });
+    }
+    if (typeof text === 'string') el.textContent = text;
+    return el;
+  }
+
+  function showTooltip(evt, title, rows) {
+    while (tooltip.firstChild) tooltip.removeChild(tooltip.firstChild);
+    var head = document.createElement('div');
+    head.className = 'tt-head';
+    head.textContent = title;
+    tooltip.appendChild(head);
+    rows.forEach(function (pair) {
+      var r = document.createElement('div');
+      r.className = 'tt-row';
+      var k = document.createElement('span');
+      k.className = 'tt-k';
+      k.textContent = pair[0];
+      var v = document.createElement('span');
+      v.className = 'tt-v';
+      v.textContent = pair[1];
+      if (pair[2]) v.style.color = pair[2];
+      r.appendChild(k);
+      r.appendChild(v);
+      tooltip.appendChild(r);
     });
-  });
-  document.querySelectorAll('.copy-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var text = btn.getAttribute('data-copy');
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () {
-          btn.textContent = 'Copied';
-          setTimeout(function () { btn.textContent = 'Copy'; }, 1200);
-        });
+    var x = evt.clientX + 14;
+    var y = evt.clientY + 14;
+    var w = 260;
+    var h = 130;
+    if (x + w > window.innerWidth - 12) x = evt.clientX - w - 12;
+    if (y + h > window.innerHeight - 12) y = evt.clientY - h - 12;
+    if (x < 8) x = 8;
+    if (y < 8) y = 8;
+    tooltip.style.left = x + 'px';
+    tooltip.style.top = y + 'px';
+    tooltip.classList.add('visible');
+  }
+
+  function hideTooltip() {
+    tooltip.classList.remove('visible');
+  }
+
+  /* =========================================================
+     1. Live Animated Canvas2D Schlieren Optical Visualizer
+     ========================================================= */
+  var canvas = document.getElementById('schlierenCanvas');
+  var ctx = canvas.getContext('2d');
+  var motionBtn = document.getElementById('motionToggle');
+  var motionLabel = document.getElementById('motionLabel');
+  var fieldModeTag = document.getElementById('fieldModeTag');
+  var fieldStateTag = document.getElementById('fieldStateTag');
+  var modeCaption = document.getElementById('modeCaption');
+  var modeBtns = Array.prototype.slice.call(document.querySelectorAll('.mode-btn'));
+
+  var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var paused = !!reducedMotion;
+  var opticalMode = 'orthogonal';
+  var phase = 0;
+  var lastTs = 0;
+  var rafId = null;
+
+  var MODE_META = {
+    orthogonal: {
+      tag: 'MODE: ORTHOGONAL',
+      state: 'LAMINAR PHASE',
+      caption: 'Phase-matched laminar wavefronts with uniform refraction: updates sit cleanly inside the baseline subspace with minimal cross-layer distortion.'
+    },
+    intruder: {
+      tag: 'MODE: INTRUDER DRIFT',
+      state: 'LOCALIZED CAUSTIC',
+      caption: 'A concentrated rank-1 refractive plume bends incoming fringes sharply, signaling an emergent intruder dimension outside the pretrained spectrum.'
+    },
+    interference: {
+      tag: 'MODE: LORA INTERFERENCE',
+      state: 'BEAT FRINGES',
+      caption: 'Two offset wave sources produce constructive cyan peaks and destructive amber-rose nodes, visualizing sequential adapters working against each other.'
+    }
+  };
+
+  function syncMotionUi() {
+    motionBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    motionLabel.textContent = paused ? 'Resume motion' : 'Pause motion';
+  }
+  syncMotionUi();
+
+  function resizeCanvas() {
+    var rect = canvas.parentElement.getBoundingClientRect();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.max(300, Math.round(rect.width));
+    var h = Math.max(220, Math.round(rect.height));
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w: w, h: h };
+  }
+
+  function drawReticle(w, h) {
+    var cx = w * 0.5;
+    var cy = h * 0.5;
+    var r = Math.min(w, h) * 0.39;
+
+    ctx.save();
+    // Subtle crosshairs
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - r - 18, cy);
+    ctx.lineTo(cx + r + 18, cy);
+    ctx.moveTo(cx, cy - r - 18);
+    ctx.lineTo(cx, cy + r + 18);
+    ctx.stroke();
+
+    // Aperture ring
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.setLineDash([3, 6]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.66, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Degree ticks
+    for (var d = 0; d < 360; d += 15) {
+      var a = (d * Math.PI) / 180;
+      var inner = d % 45 === 0 ? r - 7 : r - 3.5;
+      var outer = r + 3;
+      ctx.strokeStyle = d % 45 === 0 ? 'rgba(125, 211, 252, 0.45)' : 'rgba(148, 163, 184, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawOpticalFrame(t) {
+    var sz = resizeCanvas();
+    var w = sz.w;
+    var h = sz.h;
+    var cx = w * 0.5;
+    var cy = h * 0.5;
+    var r = Math.min(w, h) * 0.39;
+
+    // Clear with deep obsidian optical gradient
+    ctx.fillStyle = '#060a14';
+    ctx.fillRect(0, 0, w, h);
+
+    var bgGlow = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r * 1.25);
+    if (opticalMode === 'orthogonal') {
+      bgGlow.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
+      bgGlow.addColorStop(0.55, 'rgba(14, 116, 144, 0.07)');
+      bgGlow.addColorStop(1, 'rgba(6, 10, 20, 0)');
+    } else if (opticalMode === 'intruder') {
+      bgGlow.addColorStop(0, 'rgba(245, 158, 11, 0.20)');
+      bgGlow.addColorStop(0.42, 'rgba(244, 63, 94, 0.08)');
+      bgGlow.addColorStop(0.75, 'rgba(56, 189, 248, 0.06)');
+      bgGlow.addColorStop(1, 'rgba(6, 10, 20, 0)');
+    } else {
+      bgGlow.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+      bgGlow.addColorStop(0.5, 'rgba(245, 158, 11, 0.10)');
+      bgGlow.addColorStop(1, 'rgba(6, 10, 20, 0)');
+    }
+    ctx.fillStyle = bgGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Clip waves inside circular knife-edge lens aperture
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
+    ctx.clip();
+
+    var lines = 22;
+    var stepX = 6;
+    var i, x, y, yBase, env, disp, col, alpha;
+
+    if (opticalMode === 'orthogonal') {
+      for (i = 0; i < lines; i++) {
+        var frac = (i + 0.5) / lines;
+        yBase = cy - r + frac * (r * 2);
+        var distNorm = Math.abs(frac - 0.5) * 2;
+        alpha = (1 - distNorm * 0.68) * 0.72;
+        ctx.beginPath();
+        for (x = cx - r; x <= cx + r; x += stepX) {
+          var nx = (x - cx) / r;
+          env = Math.exp(-nx * nx * 1.15);
+          disp =
+            Math.sin(nx * 4.2 - t * 1.15 + frac * 1.6) * 8.5 * env +
+            Math.cos(nx * 2.1 + t * 0.7) * 3.5;
+          y = yBase + disp;
+          if (x === cx - r) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        var blend = i / (lines - 1);
+        col = blend < 0.72
+          ? 'rgba(56, 189, 248, ' + alpha.toFixed(3) + ')'
+          : 'rgba(125, 211, 252, ' + (alpha * 0.78).toFixed(3) + ')';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.abs(frac - 0.5) < 0.14 ? 1.85 : 1.15;
+        ctx.stroke();
       }
+
+      // Soft warm reference hairline passing orthogonally
+      ctx.beginPath();
+      for (x = cx - r; x <= cx + r; x += stepX) {
+        var nxr = (x - cx) / r;
+        y = cy + Math.sin(nxr * 2.8 - t * 0.85) * 18 * Math.exp(-nxr * nxr * 0.9);
+        if (x === cx - r) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.42)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (opticalMode === 'intruder') {
+      var px = cx + Math.sin(t * 0.55) * r * 0.16;
+      var py = cy + Math.cos(t * 0.42) * r * 0.10;
+      for (i = 0; i < lines; i++) {
+        var fr = (i + 0.5) / lines;
+        yBase = cy - r + fr * (r * 2);
+        var dn = Math.abs(fr - 0.5) * 2;
+        var nearCore = 0;
+        ctx.beginPath();
+        for (x = cx - r; x <= cx + r; x += stepX) {
+          var dx = (x - px) / (r * 0.34);
+          var dy = (yBase - py) / (r * 0.34);
+          var d2 = dx * dx + dy * dy;
+          var plume = Math.exp(-d2 * 1.35);
+          if (plume > nearCore) nearCore = plume;
+          var ripple = Math.sin(Math.sqrt(d2) * 7.2 - t * 2.5) * plume;
+          var signY = yBase >= py ? 1 : -1;
+          y = yBase + signY * plume * 30 + ripple * 11;
+          if (x === cx - r) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        if (nearCore > 0.48) {
+          ctx.strokeStyle = 'rgba(245, 158, 11, ' + (0.45 + nearCore * 0.48).toFixed(3) + ')';
+          ctx.lineWidth = 1.85;
+        } else if (nearCore > 0.22) {
+          ctx.strokeStyle = 'rgba(251, 113, 133, ' + (0.30 + nearCore * 0.4).toFixed(3) + ')';
+          ctx.lineWidth = 1.35;
+        } else {
+          ctx.strokeStyle = 'rgba(56, 189, 248, ' + ((1 - dn * 0.65) * 0.52).toFixed(3) + ')';
+          ctx.lineWidth = 1.05;
+        }
+        ctx.stroke();
+      }
+
+      // Luminous caustic ring around intruder core
+      var pulse = 1 + Math.sin(t * 2.2) * 0.08;
+      var coreGrad = ctx.createRadialGradient(px, py, 2, px, py, r * 0.38 * pulse);
+      coreGrad.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
+      coreGrad.addColorStop(0.32, 'rgba(245, 158, 11, 0.22)');
+      coreGrad.addColorStop(0.68, 'rgba(244, 63, 94, 0.08)');
+      coreGrad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(px, py, r * 0.38 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // LoRA Interference: dual counter-propagating cyan and amber wave rings
+      var s1x = cx - r * 0.32 + Math.cos(t * 0.48) * 14;
+      var s1y = cy - r * 0.14 + Math.sin(t * 0.36) * 10;
+      var s2x = cx + r * 0.32 - Math.cos(t * 0.44) * 14;
+      var s2y = cy + r * 0.14 - Math.sin(t * 0.40) * 10;
+
+      var ringCount = 12;
+      for (i = 0; i < ringCount; i++) {
+        var rr = (((i / ringCount) + t * 0.11) % 1) * r * 1.48;
+        var op = Math.sin(Math.min(1, rr / (r * 1.48)) * Math.PI) * 0.62;
+        ctx.strokeStyle = 'rgba(56, 189, 248, ' + op.toFixed(3) + ')';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(s1x, s1y, rr, 0, Math.PI * 2);
+        ctx.stroke();
+
+        var rr2 = (((i / ringCount) + t * 0.11 + 0.04) % 1) * r * 1.48;
+        var op2 = Math.sin(Math.min(1, rr2 / (r * 1.48)) * Math.PI) * 0.56;
+        ctx.strokeStyle = 'rgba(245, 158, 11, ' + op2.toFixed(3) + ')';
+        ctx.lineWidth = 1.45;
+        ctx.beginPath();
+        ctx.arc(s2x, s2y, rr2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Source focal markers
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(s1x, s1y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(s2x, s2y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Beat modulation envelope line across center
+      ctx.beginPath();
+      for (x = cx - r; x <= cx + r; x += stepX) {
+        var bx = (x - cx) / r;
+        var w1 = Math.sin(Math.hypot(x - s1x, cy - s1y) * 0.095 - t * 2.0);
+        var w2 = Math.sin(Math.hypot(x - s2x, cy - s2y) * 0.095 - t * 2.0);
+        y = cy + (w1 + w2) * 14 * Math.exp(-bx * bx * 0.35);
+        if (x === cx - r) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    drawReticle(w, h);
+  }
+
+  function tick(ts) {
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    if (!paused) {
+      phase += dt;
+      drawOpticalFrame(phase);
+    }
+    rafId = window.requestAnimationFrame(tick);
+  }
+
+  drawOpticalFrame(phase);
+  rafId = window.requestAnimationFrame(tick);
+
+  motionBtn.addEventListener('click', function () {
+    paused = !paused;
+    syncMotionUi();
+    if (!paused) lastTs = 0;
+  });
+
+  modeBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var mode = btn.getAttribute('data-mode');
+      opticalMode = mode;
+      modeBtns.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      fieldModeTag.textContent = MODE_META[mode].tag;
+      fieldStateTag.textContent = MODE_META[mode].state;
+      modeCaption.textContent = MODE_META[mode].caption;
+      drawOpticalFrame(phase);
     });
   });
+
+  window.addEventListener('resize', function () {
+    drawOpticalFrame(phase);
+  });
+
+  /* =========================================================
+     2. Tab 1: Weight-Diff Spectrum (Example data, 12 layers)
+     ========================================================= */
+  var SPEC_LAYERS = [
+    { idx: 0, kind: 'deltanet', spec: 0.0283, frob: 0.0365, cka: 0.992, sr: 6.4 },
+    { idx: 1, kind: 'deltanet', spec: 0.0341, frob: 0.0448, cka: 0.986, sr: 5.9 },
+    { idx: 2, kind: 'deltanet', spec: 0.0418, frob: 0.0542, cka: 0.981, sr: 5.2 },
+    { idx: 3, kind: 'attn',     spec: 0.0592, frob: 0.0736, cka: 0.971, sr: 4.1 },
+    { idx: 4, kind: 'deltanet', spec: 0.0465, frob: 0.0604, cka: 0.974, sr: 4.8 },
+    { idx: 5, kind: 'deltanet', spec: 0.0524, frob: 0.0681, cka: 0.967, sr: 4.3 },
+    { idx: 6, kind: 'deltanet', spec: 0.0688, frob: 0.0875, cka: 0.955, sr: 3.4 },
+    { idx: 7, kind: 'attn',     spec: 0.0846, frob: 0.1042, cka: 0.946, sr: 2.9 },
+    { idx: 8, kind: 'attn',     spec: 0.1358, frob: 0.1560, cka: 0.928, sr: 1.9 },
+    { idx: 9, kind: 'deltanet', spec: 0.0924, frob: 0.1128, cka: 0.939, sr: 2.7 },
+    { idx: 10, kind: 'deltanet', spec: 0.0745, frob: 0.0921, cka: 0.936, sr: 3.2 },
+    { idx: 11, kind: 'attn',    spec: 0.0962, frob: 0.1185, cka: 0.921, sr: 2.4 }
+  ];
+
+  // Compute exact KPIs from SPEC_LAYERS for mathematical consistency
+  (function () {
+    var maxSpec = 0;
+    var maxIdx = 0;
+    var sumFrobSq = 0;
+    var sumCka = 0;
+    var minCka = 1;
+    var minCkaIdx = 0;
+    SPEC_LAYERS.forEach(function (l) {
+      if (l.spec > maxSpec) { maxSpec = l.spec; maxIdx = l.idx; }
+      sumFrobSq += l.frob * l.frob;
+      sumCka += l.cka;
+      if (l.cka < minCka) { minCka = l.cka; minCkaIdx = l.idx; }
+    });
+    document.getElementById('kpiMaxSpec').textContent = maxSpec.toFixed(4);
+    document.getElementById('kpiMaxSpec').nextElementSibling.textContent = 'Peak at Layer ' + maxIdx + ' (MoE/Attn)';
+    document.getElementById('kpiGlobalFrob').textContent = Math.sqrt(sumFrobSq).toFixed(4);
+    document.getElementById('kpiMeanCka').textContent = (sumCka / SPEC_LAYERS.length).toFixed(4);
+    document.getElementById('kpiMeanCka').nextElementSibling.textContent = 'Min ' + minCka.toFixed(4) + ' at Layer ' + minCkaIdx;
+  })();
+
+  var specView = 'norms';
+  function renderSpectrumChart() {
+    var svg = document.getElementById('specChartSvg');
+    var titleEl = document.getElementById('specChartTitle');
+    var legendEl = document.getElementById('specLegend');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    var W = 920;
+    var H = 270;
+    var pL = 60;
+    var pR = 28;
+    var pT = 24;
+    var pB = 42;
+    var plotW = W - pL - pR;
+    var plotH = H - pT - pB;
+    var slotW = plotW / SPEC_LAYERS.length;
+
+    if (specView === 'norms') {
+      titleEl.textContent = 'Layerwise Spectral & Frobenius Drift Profile';
+      legendEl.innerHTML =
+        '<span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>DeltaNet / linear</span>' +
+        '<span class="leg-item"><span class="leg-swatch" style="background:#f59e0b"></span>Full attention / MoE</span>' +
+        '<span class="leg-item"><span class="leg-line" style="background:#fb7185"></span>Frobenius ||dW||_F</span>';
+
+      var maxY = 0.18;
+      [0, 0.045, 0.09, 0.135, 0.18].forEach(function (tickVal) {
+        var gy = pT + plotH - (tickVal / maxY) * plotH;
+        svg.appendChild(svgEl('line', {
+          x1: pL, y1: gy, x2: W - pR, y2: gy,
+          stroke: 'rgba(148,163,184,0.14)', 'stroke-width': 1
+        }));
+        svg.appendChild(svgEl('text', {
+          x: pL - 10, y: gy + 4, fill: '#94a3b8', 'font-size': 11,
+          'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+        }, tickVal.toFixed(3)));
+      });
+
+      var linePts = [];
+      SPEC_LAYERS.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var bw = Math.min(34, slotW * 0.52);
+        var bh = (l.spec / maxY) * plotH;
+        var by = pT + plotH - bh;
+        var fill = l.kind === 'attn' ? '#f59e0b' : '#38bdf8';
+
+        var bar = svgEl('rect', {
+          x: cx - bw / 2, y: by, width: bw, height: bh, rx: 5,
+          fill: fill, opacity: 0.88, style: 'cursor:pointer'
+        });
+        bar.addEventListener('mousemove', function (e) {
+          bar.setAttribute('opacity', '1');
+          showTooltip(e, 'Layer ' + l.idx + ' (' + (l.kind === 'attn' ? 'Full Attn / MoE' : 'DeltaNet') + ')', [
+            ['||dW||_2', l.spec.toFixed(4), fill],
+            ['||dW||_F', l.frob.toFixed(4), '#fb7185'],
+            ['Stable Rank', l.sr.toFixed(1)],
+            ['Linear CKA', l.cka.toFixed(4)]
+          ]);
+        });
+        bar.addEventListener('mouseleave', function () {
+          bar.setAttribute('opacity', '0.88');
+          hideTooltip();
+        });
+        svg.appendChild(bar);
+
+        var fy = pT + plotH - (l.frob / maxY) * plotH;
+        linePts.push(cx.toFixed(1) + ',' + fy.toFixed(1));
+
+        svg.appendChild(svgEl('text', {
+          x: cx, y: H - 16, fill: '#94a3b8', 'font-size': 11,
+          'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+        }, 'L' + l.idx));
+      });
+
+      svg.appendChild(svgEl('polyline', {
+        fill: 'none', stroke: '#fb7185', 'stroke-width': 2.2,
+        'stroke-linejoin': 'round', points: linePts.join(' ')
+      }));
+
+      SPEC_LAYERS.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var fy = pT + plotH - (l.frob / maxY) * plotH;
+        svg.appendChild(svgEl('circle', {
+          cx: cx, cy: fy, r: 4, fill: '#070b15', stroke: '#fb7185', 'stroke-width': 2
+        }));
+      });
+    } else {
+      titleEl.textContent = 'Layerwise Linear CKA Representation Similarity';
+      legendEl.innerHTML =
+        '<span class="leg-item"><span class="leg-dot" style="background:#38bdf8"></span>Layer CKA</span>' +
+        '<span class="leg-item"><span class="leg-line" style="border-top:2px dashed #10b981"></span>Threshold 0.85</span>';
+
+      var minY = 0.82;
+      var maxC = 1.00;
+      [0.82, 0.86, 0.90, 0.94, 0.98, 1.00].forEach(function (tv) {
+        var gy = pT + plotH - ((tv - minY) / (maxC - minY)) * plotH;
+        svg.appendChild(svgEl('line', {
+          x1: pL, y1: gy, x2: W - pR, y2: gy,
+          stroke: 'rgba(148,163,184,0.14)', 'stroke-width': 1
+        }));
+        svg.appendChild(svgEl('text', {
+          x: pL - 10, y: gy + 4, fill: '#94a3b8', 'font-size': 11,
+          'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+        }, tv.toFixed(2)));
+      });
+
+      var thY = pT + plotH - ((0.85 - minY) / (maxC - minY)) * plotH;
+      svg.appendChild(svgEl('line', {
+        x1: pL, y1: thY, x2: W - pR, y2: thY,
+        stroke: '#10b981', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'
+      }));
+      svg.appendChild(svgEl('text', {
+        x: W - pR - 4, y: thY - 6, fill: '#34d399', 'font-size': 11,
+        'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, 'min CKA gate 0.85'));
+
+      var ckaPts = [];
+      var areaPts = [pL + slotW * 0.5 + ',' + (pT + plotH)];
+      SPEC_LAYERS.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var cy = pT + plotH - ((l.cka - minY) / (maxC - minY)) * plotH;
+        ckaPts.push(cx.toFixed(1) + ',' + cy.toFixed(1));
+        areaPts.push(cx.toFixed(1) + ',' + cy.toFixed(1));
+      });
+      areaPts.push((pL + (SPEC_LAYERS.length - 0.5) * slotW).toFixed(1) + ',' + (pT + plotH));
+
+      svg.appendChild(svgEl('polygon', {
+        points: areaPts.join(' '), fill: 'rgba(56, 189, 248, 0.12)'
+      }));
+      svg.appendChild(svgEl('polyline', {
+        fill: 'none', stroke: '#38bdf8', 'stroke-width': 2.4,
+        'stroke-linejoin': 'round', points: ckaPts.join(' ')
+      }));
+
+      SPEC_LAYERS.forEach(function (l, i) {
+        var cx = pL + (i + 0.5) * slotW;
+        var cy = pT + plotH - ((l.cka - minY) / (maxC - minY)) * plotH;
+        var dotCol = l.kind === 'attn' ? '#f59e0b' : '#38bdf8';
+        var dot = svgEl('circle', {
+          cx: cx, cy: cy, r: 5.5, fill: '#070b15', stroke: dotCol, 'stroke-width': 2.4,
+          style: 'cursor:pointer'
+        });
+        dot.addEventListener('mousemove', function (e) {
+          showTooltip(e, 'Layer ' + l.idx + ' Representation', [
+            ['Linear CKA', l.cka.toFixed(4), dotCol],
+            ['vs 0.85 gate', '+' + (l.cka - 0.85).toFixed(4), '#34d399'],
+            ['||dW||_2', l.spec.toFixed(4)],
+            ['Stable Rank', l.sr.toFixed(1)]
+          ]);
+        });
+        dot.addEventListener('mouseleave', hideTooltip);
+        svg.appendChild(dot);
+
+        svg.appendChild(svgEl('text', {
+          x: cx, y: H - 16, fill: '#94a3b8', 'font-size': 11,
+          'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+        }, 'L' + l.idx));
+      });
+    }
+  }
+
+  /* =========================================================
+     3. Tab 2: Real Archived Durer TV vs. Pinsker Trajectory
+     ========================================================= */
+  var PINSKER_RUNS = [
+    { label: 'Qwen3-8B', sub: 'open-v1 (CN, 8B)', tv: 0.0322, kl: 0.2904, group: 'multi', note: 'PROMOTED (best_in_budget)' },
+    { label: 'gemma-4-12B-it', sub: 'open-v1 (US, 12B)', tv: 0.0344, kl: 0.3472, group: 'multi', note: 'PROMOTED' },
+    { label: 'gemma-4-E4B-it', sub: 'open-v1 (US, E4B)', tv: 0.0405, kl: 0.3602, group: 'multi', note: 'PROMOTED' },
+    { label: 'gpt-oss-20b', sub: 'Harmony open-v1', tv: 0.0626, kl: 0.0497, group: 'multi', note: 'PROMOTED (mxfp4)' },
+    { label: '1.7B final exam', sub: 'sealed 2,330 rows', tv: 0.0483, kl: 0.3003, group: 'multi', note: 'PROMOTED (blaze s0)' },
+    { label: '0.6B drift_hot-s1', sub: 'single-round hot', tv: 0.0525, kl: 0.2530, group: 'q06', note: 'PASS (6.8x < bound)' },
+    { label: '0.6B drift_x32-s0', sub: 'single-round x32', tv: 0.0227, kl: 0.0700, group: 'q06', note: 'PASS (8.2x < bound)' },
+    { label: '0.6B r4_hot', sub: 's1 vs R3 parent', tv: 0.0209, kl: 0.0389, group: 'q06', note: 'PASS (per-round TV)' },
+    { label: '0.6B r4_rescue', sub: 's1 vs R3 parent', tv: 0.0719, kl: 0.1975, group: 'q06', note: 'VETO (0.0719 > 0.068 cap)', veto: true }
+  ];
+
+  var pinFilter = 'all';
+  function renderPinskerChart() {
+    var rows = PINSKER_RUNS.filter(function (r) {
+      return pinFilter === 'all' || r.group === pinFilter;
+    });
+
+    var maxRatio = 0;
+    var maxName = '';
+    var sumRatio = 0;
+    var vetoes = 0;
+    rows.forEach(function (r) {
+      var p = Math.sqrt(r.kl / 2);
+      var ratio = p / r.tv;
+      sumRatio += ratio;
+      if (ratio > maxRatio) { maxRatio = ratio; maxName = r.label; }
+      if (r.veto) vetoes += 1;
+    });
+    document.getElementById('pinKpiCount').textContent = String(rows.length);
+    document.getElementById('pinKpiMax').textContent = maxRatio.toFixed(2) + 'x';
+    document.getElementById('pinKpiMaxSub').textContent = maxName;
+    document.getElementById('pinKpiMean').textContent = (sumRatio / rows.length).toFixed(2) + 'x';
+    document.getElementById('pinKpiVeto').textContent = String(vetoes);
+
+    var svg = document.getElementById('pinskerChartSvg');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    var W = 980;
+    var rowH = 44;
+    var pL = 248;
+    var pR = 114; /* Dedicated right column for multiplier badges so guide lines NEVER cross them! */
+    var pT = 44;
+    var pB = 34;
+    var plotW = W - pL - pR;
+    var plotH = rows.length * rowH;
+    var H = pT + plotH + pB;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+    var maxX = 0.45;
+    function xFor(v) {
+      return pL + (v / maxX) * plotW;
+    }
+
+    // Background vertical grid ticks
+    [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45].forEach(function (tick) {
+      var tx = xFor(tick);
+      svg.appendChild(svgEl('line', {
+        x1: tx, y1: pT, x2: tx, y2: pT + plotH,
+        stroke: 'rgba(148,163,184,0.11)', 'stroke-width': 1
+      }));
+      svg.appendChild(svgEl('text', {
+        x: tx, y: pT + plotH + 20, fill: '#94a3b8', 'font-size': 11,
+        'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, tick.toFixed(2)));
+    });
+
+    // Dedicated header label for right badge column
+    svg.appendChild(svgEl('text', {
+      x: W - 18, y: pT - 16, fill: '#94a3b8', 'font-size': 11, 'font-weight': 600,
+      'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+    }, 'Pinsker / TV'));
+
+    // Dashed cap lines rendered BEHIND row dots/bars and cleanly labeled ABOVE plot area
+    var caps = [
+      { val: 0.068, lbl: 'round cap 0.068', color: '#fb7185', anchor: 'middle', dx: 0 },
+      { val: 0.205, lbl: 'cum cap 0.205', color: '#38bdf8', anchor: 'middle', dx: 0 }
+    ];
+    caps.forEach(function (c) {
+      var cx = xFor(c.val);
+      svg.appendChild(svgEl('line', {
+        x1: cx, y1: pT - 6, x2: cx, y2: pT + plotH,
+        stroke: c.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4', opacity: 0.78
+      }));
+      svg.appendChild(svgEl('text', {
+        x: cx + c.dx, y: pT - 16, fill: c.color, 'font-size': 11, 'font-weight': 600,
+        'text-anchor': c.anchor, 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, c.lbl));
+    });
+
+    // Subtle divider before right multiplier column
+    svg.appendChild(svgEl('line', {
+      x1: W - pR + 18, y1: pT, x2: W - pR + 18, y2: pT + plotH,
+      stroke: 'rgba(148,163,184,0.12)', 'stroke-width': 1
+    }));
+
+    // Plot each run
+    rows.forEach(function (r, idx) {
+      var cy = pT + (idx + 0.5) * rowH;
+      var pin = Math.sqrt(r.kl / 2);
+      var ratio = pin / r.tv;
+      var xTv = xFor(r.tv);
+      var xPin = xFor(pin);
+      var tvCol = r.veto ? '#f43f5e' : '#10b981';
+
+      // Row hover band
+      var band = svgEl('rect', {
+        x: 4, y: cy - rowH / 2 + 2, width: W - 8, height: rowH - 4, rx: 8,
+        fill: 'rgba(56,189,248,0)', style: 'cursor:pointer'
+      });
+
+      // Row separator
+      if (idx > 0) {
+        svg.appendChild(svgEl('line', {
+          x1: 12, y1: cy - rowH / 2, x2: W - 12, y2: cy - rowH / 2,
+          stroke: 'rgba(148,163,184,0.06)', 'stroke-width': 1
+        }));
+      }
+
+      // Label + sublabel
+      svg.appendChild(svgEl('text', {
+        x: pL - 16, y: cy - 1, fill: r.veto ? '#fecdd3' : '#f1f5f9',
+        'font-size': 12.5, 'font-weight': 600, 'text-anchor': 'end'
+      }, r.label));
+      svg.appendChild(svgEl('text', {
+        x: pL - 16, y: cy + 14, fill: '#94a3b8', 'font-size': 10.5,
+        'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, r.sub + ' | KL ' + r.kl.toFixed(4)));
+
+      // Connecting dumbbell bar
+      svg.appendChild(svgEl('line', {
+        x1: Math.min(xTv, xPin), y1: cy, x2: Math.max(xTv, xPin), y2: cy,
+        stroke: r.veto ? 'rgba(244,63,94,0.34)' : 'rgba(148,163,184,0.28)',
+        'stroke-width': 7, 'stroke-linecap': 'round'
+      }));
+
+      // TV dot
+      svg.appendChild(svgEl('circle', {
+        cx: xTv, cy: cy, r: 6.5, fill: tvCol, stroke: '#070b15', 'stroke-width': 2
+      }));
+
+      // Pinsker dot
+      svg.appendChild(svgEl('circle', {
+        cx: xPin, cy: cy, r: 6.5, fill: '#f59e0b', stroke: '#070b15', 'stroke-width': 2
+      }));
+
+      // Multiplier pill badge cleanly inside dedicated RIGHT column (zero cap-line overlap!)
+      var badgeX = W - pR + 30;
+      svg.appendChild(svgEl('rect', {
+        x: badgeX, y: cy - 12, width: 68, height: 24, rx: 12,
+        fill: r.veto ? 'rgba(244,63,94,0.14)' : 'rgba(245,158,11,0.12)',
+        stroke: r.veto ? 'rgba(244,63,94,0.42)' : 'rgba(245,158,11,0.34)',
+        'stroke-width': 1
+      }));
+      svg.appendChild(svgEl('text', {
+        x: badgeX + 34, y: cy + 4,
+        fill: r.veto ? '#fda4af' : '#fcd34d',
+        'font-size': 11.5, 'font-weight': 700, 'text-anchor': 'middle',
+        'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, ratio.toFixed(2) + 'x'));
+
+      // Transparent hit band on top for crisp tooltip hover
+      band.addEventListener('mousemove', function (e) {
+        band.setAttribute('fill', 'rgba(56,189,248,0.06)');
+        showTooltip(e, r.label + ' (' + r.sub + ')', [
+          ['Measured TV', r.tv.toFixed(4), tvCol],
+          ['Anchor KL', r.kl.toFixed(4) + ' nats'],
+          ['Pinsker sqrt(KL/2)', pin.toFixed(4), '#fcd34d'],
+          ['Looseness gap', ratio.toFixed(2) + 'x', '#7dd3fc'],
+          ['Status', r.note, r.veto ? '#fb7185' : '#34d399']
+        ]);
+      });
+      band.addEventListener('mouseleave', function () {
+        band.setAttribute('fill', 'rgba(56,189,248,0)');
+        hideTooltip();
+      });
+      svg.appendChild(band);
+    });
+  }
+
+  /* =========================================================
+     4. Tab 3: Interactive LoRA Interference Cosine Matrix
+     ========================================================= */
+  var MAT_PRESETS = {
+    six: {
+      title: '6-Round LoRA Cosine Similarity Heatmap (Example data)',
+      labels: ['R1', 'R2', 'R3', 'R4', 'R5', 'R6'],
+      values: [
+        [ 1.00,  0.74,  0.28, -0.34, -0.18,  0.09],
+        [ 0.74,  1.00,  0.52, -0.21,  0.04,  0.22],
+        [ 0.28,  0.52,  1.00,  0.31, -0.12,  0.41],
+        [-0.34, -0.21,  0.31,  1.00,  0.63, -0.09],
+        [-0.18,  0.04, -0.12,  0.63,  1.00,  0.57],
+        [ 0.09,  0.22,  0.41, -0.09,  0.57,  1.00]
+      ],
+      defaultPair: [0, 3]
+    },
+    three: {
+      title: '3-Round Demo Matrix (matches interference_demo.html)',
+      labels: ['R1', 'R2', 'R3'],
+      values: [
+        [ 1.0000,  0.7596, -0.2916],
+        [ 0.7596,  1.0000,  0.3011],
+        [-0.2916,  0.3011,  1.0000]
+      ],
+      defaultPair: [0, 2]
+    }
+  };
+
+  var matMode = 'six';
+
+  function colorForCos(v) {
+    var clamped = Math.max(-1, Math.min(1, v));
+    var r, g, b;
+    if (clamped >= 0) {
+      // slate (#172235) -> cyan-teal (#0f766e) -> emerald (#10b981)
+      r = Math.round(23 + (16 - 23) * clamped);
+      g = Math.round(34 + (185 - 34) * clamped);
+      b = Math.round(53 + (129 - 53) * clamped);
+    } else {
+      var k = -clamped;
+      // slate (#172235) -> rose (#e11d48)
+      r = Math.round(23 + (225 - 23) * k);
+      g = Math.round(34 + (29 - 34) * k);
+      b = Math.round(53 + (72 - 53) * k);
+    }
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+
+  function regimeForCos(v) {
+    if (v >= 0.999) return { label: 'Self-similarity (identity)', color: '#34d399' };
+    if (v >= 0.35) return { label: 'Constructive alignment', color: '#34d399' };
+    if (v > 0.08) return { label: 'Mildly constructive', color: '#7dd3fc' };
+    if (v >= -0.08) return { label: 'Nearly orthogonal subspace', color: '#cbd5e1' };
+    return { label: 'Undoing update direction', color: '#fb7185' };
+  }
+
+  function updatePairInspector(la, lb, val) {
+    var reg = regimeForCos(val);
+    var sign = val >= 0 ? '+' : '';
+    document.getElementById('pairLabel').textContent = la + ' vs ' + lb;
+    document.getElementById('pairRegime').textContent = reg.label;
+    var valEl = document.getElementById('pairVal');
+    valEl.textContent = sign + val.toFixed(4);
+    valEl.style.color = reg.color;
+  }
+
+  function renderMatrixChart() {
+    var preset = MAT_PRESETS[matMode];
+    var n = preset.labels.length;
+    document.getElementById('matChartTitle').textContent = preset.title;
+
+    // Exact upper-triangle summary stats
+    var totalPairs = 0;
+    var sum = 0;
+    var minV = 2;
+    var maxV = -2;
+    var neg = 0;
+    for (var i = 0; i < n; i++) {
+      for (var j = i + 1; j < n; j++) {
+        var v = preset.values[i][j];
+        totalPairs++;
+        sum += v;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+        if (v < 0) neg++;
+      }
+    }
+    var meanV = sum / totalPairs;
+    document.getElementById('matKpiMean').textContent = (meanV >= 0 ? '+' : '') + meanV.toFixed(4);
+    document.getElementById('matKpiMin').textContent = (minV >= 0 ? '+' : '') + minV.toFixed(4);
+    document.getElementById('matKpiNeg').textContent = neg + ' / ' + totalPairs;
+    document.getElementById('matKpiMax').textContent = (maxV >= 0 ? '+' : '') + maxV.toFixed(4);
+
+    var def = preset.defaultPair;
+    updatePairInspector(preset.labels[def[0]], preset.labels[def[1]], preset.values[def[0]][def[1]]);
+
+    var svg = document.getElementById('matrixChartSvg');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    var W = 540;
+    var pL = 56;
+    var pT = 44;
+    var pR = 24;
+    var pB = 24;
+    var gridSize = W - pL - pR;
+    var gap = n === 3 ? 10 : 6;
+    var cell = (gridSize - gap * (n - 1)) / n;
+    var H = pT + gridSize + pB;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+    // Axis labels
+    preset.labels.forEach(function (lbl, idx) {
+      var pos = idx * (cell + gap) + cell / 2;
+      svg.appendChild(svgEl('text', {
+        x: pL + pos, y: pT - 14, fill: '#cbd5e1', 'font-size': 12.5, 'font-weight': 600,
+        'text-anchor': 'middle', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, lbl));
+      svg.appendChild(svgEl('text', {
+        x: pL - 14, y: pT + pos + 4, fill: '#cbd5e1', 'font-size': 12.5, 'font-weight': 600,
+        'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      }, lbl));
+    });
+
+    for (var r = 0; r < n; r++) {
+      for (var c = 0; c < n; c++) {
+        (function (ri, ci) {
+          var val = preset.values[ri][ci];
+          var x = pL + ci * (cell + gap);
+          var y = pT + ri * (cell + gap);
+          var rect = svgEl('rect', {
+            x: x, y: y, width: cell, height: cell, rx: n === 3 ? 12 : 8,
+            fill: colorForCos(val), stroke: 'rgba(255,255,255,0.06)', 'stroke-width': 1,
+            style: 'cursor:pointer;transition:stroke 0.12s ease'
+          });
+
+          var txt = svgEl('text', {
+            x: x + cell / 2, y: y + cell / 2 + 4.5,
+            fill: '#f8fafc', 'font-size': n === 3 ? 16 : 12.5, 'font-weight': 700,
+            'text-anchor': 'middle', 'pointer-events': 'none',
+            'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+          }, (val >= 0 ? '+' : '') + val.toFixed(2));
+
+          rect.addEventListener('mousemove', function (e) {
+            rect.setAttribute('stroke', '#38bdf8');
+            rect.setAttribute('stroke-width', '2.4');
+            var la = preset.labels[ri];
+            var lb = preset.labels[ci];
+            var reg = regimeForCos(val);
+            updatePairInspector(la, lb, val);
+            showTooltip(e, 'cos(' + la + ', ' + lb + ')', [
+              ['Similarity', (val >= 0 ? '+' : '') + val.toFixed(4), reg.color],
+              ['Regime', reg.label]
+            ]);
+          });
+          rect.addEventListener('mouseleave', function () {
+            rect.setAttribute('stroke', 'rgba(255,255,255,0.06)');
+            rect.setAttribute('stroke-width', '1');
+            hideTooltip();
+          });
+
+          svg.appendChild(rect);
+          svg.appendChild(txt);
+        })(r, c);
+      }
+    }
+  }
+
+  /* =========================================================
+     5. Explorer Tabs & Navigation Wiring
+     ========================================================= */
+  var TAB_META = {
+    spectrum: {
+      path: 'schlieren.durer.online / demo_card',
+      badgeText: 'Example data',
+      badgeClass: 'data-badge example',
+      href: 'demo_card.html',
+      toggleId: 'specSubToggle'
+    },
+    pinsker: {
+      path: 'schlieren.durer.online / trajectory_demo',
+      badgeText: 'Verified Durer runs',
+      badgeClass: 'data-badge verified',
+      href: 'trajectory_demo.html',
+      toggleId: 'pinskerSubToggle'
+    },
+    matrix: {
+      path: 'schlieren.durer.online / interference_demo',
+      badgeText: 'Example data',
+      badgeClass: 'data-badge example',
+      href: 'interference_demo.html',
+      toggleId: 'matrixSubToggle'
+    }
+  };
+
+  var expTabs = Array.prototype.slice.call(document.querySelectorAll('.exp-tab'));
+  function activateTab(name) {
+    expTabs.forEach(function (t) {
+      var on = t.getAttribute('data-tab') === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    ['spectrum', 'pinsker', 'matrix'].forEach(function (p) {
+      document.getElementById('panel-' + p).classList.toggle('active', p === name);
+    });
+    var m = TAB_META[name];
+    document.getElementById('winPath').textContent = m.path;
+    var badge = document.getElementById('winDataBadge');
+    badge.textContent = m.badgeText;
+    badge.className = m.badgeClass;
+    document.getElementById('standaloneLink').href = m.href;
+    document.getElementById('specSubToggle').style.display = name === 'spectrum' ? 'inline-flex' : 'none';
+    document.getElementById('pinskerSubToggle').style.display = name === 'pinsker' ? 'inline-flex' : 'none';
+    document.getElementById('matrixSubToggle').style.display = name === 'matrix' ? 'inline-flex' : 'none';
+    hideTooltip();
+  }
+
+  expTabs.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      activateTab(btn.getAttribute('data-tab'));
+    });
+  });
+
+  // Topbar jump links switch explorer tab cleanly
+  document.querySelectorAll('[data-jump-tab]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      activateTab(a.getAttribute('data-jump-tab'));
+    });
+  });
+
+  document.getElementById('openPinskerBtn').addEventListener('click', function () {
+    activateTab('pinsker');
+    document.getElementById('diagnostics').scrollIntoView({ behavior: 'smooth' });
+  });
+
+  // Sub-toggles
+  document.querySelectorAll('[data-spec-view]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      specView = btn.getAttribute('data-spec-view');
+      document.querySelectorAll('[data-spec-view]').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      renderSpectrumChart();
+    });
+  });
+
+  document.querySelectorAll('[data-pin-filter]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      pinFilter = btn.getAttribute('data-pin-filter');
+      document.querySelectorAll('[data-pin-filter]').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      renderPinskerChart();
+    });
+  });
+
+  document.querySelectorAll('[data-mat-mode]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      matMode = btn.getAttribute('data-mat-mode');
+      document.querySelectorAll('[data-mat-mode]').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      renderMatrixChart();
+    });
+  });
+
+  /* =========================================================
+     6. Install Tabs & Copy Button
+     ========================================================= */
+  var INST_META = {
+    cargo: {
+      cmd: 'cargo install schlieren',
+      note: 'Native Rust CLI & library crates (Apache-2.0)'
+    },
+    pip: {
+      cmd: 'pip install "schlieren[gpu]"',
+      note: 'Python PyO3 core + optional PyTorch GPU circuit audits'
+    }
+  };
+  var activeInst = 'cargo';
+  var copyBtn = document.getElementById('copyInstBtn');
+
+  document.querySelectorAll('.inst-tab').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      activeInst = btn.getAttribute('data-inst');
+      document.querySelectorAll('.inst-tab').forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      document.getElementById('instCmdText').textContent = INST_META[activeInst].cmd;
+      document.getElementById('instNote').textContent = INST_META[activeInst].note;
+      copyBtn.textContent = 'Copy';
+    });
+  });
+
+  copyBtn.addEventListener('click', function () {
+    var txt = INST_META[activeInst].cmd;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () {
+        copyBtn.textContent = 'Copied';
+        setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1400);
+      });
+    }
+  });
+
+  // Initial renders
+  renderSpectrumChart();
+  renderPinskerChart();
+  renderMatrixChart();
 })();
 </script>
 </body>
