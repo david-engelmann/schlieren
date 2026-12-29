@@ -8,25 +8,27 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use schlieren_core::{
     DURER_MECH_EVAL_SCHEMA, DiffConfig, DiffReport, DurerMechEvalAttestation, DurerTimescale,
-    InterferenceConfig, InterferenceReport, MECHEVAL_ATTESTATION_SCHEMA, MechEvalAttestation,
-    MechanisticAuditReport, SchlierenError, all_arch_presets, analyze_lora_interference,
-    analyze_trajectory, attach_mechanistic_audit, blake3_hex, detect_architecture,
-    diff_checkpoints, digest_artifact_path, generate_ed25519_signing_key, get_arch_preset,
-    inspect_artifact, load_signing_key, save_signing_key_hex, sign_durer_mech_eval_attestation,
-    sign_durer_mecheval_witness, sign_mecheval_attestation, verify_durer_mech_eval_attestation,
-    verify_lora_merge, verify_mecheval_attestation,
+    InterferenceConfig, InterferenceReport, MECHEVAL_ATTESTATION_SCHEMA,
+    MECHEVAL_ATTESTATION_SCHEMA_V2, MechEvalAttestation, MechanisticAuditReport, SchlierenError,
+    all_arch_presets, analyze_lora_interference, analyze_trajectory, attach_mechanistic_audit,
+    blake3_hex, detect_architecture, diff_checkpoints, digest_artifact_path,
+    generate_ed25519_signing_key, get_arch_preset, inspect_artifact, load_signing_key,
+    save_signing_key_hex, sign_durer_mech_eval_attestation, sign_durer_mecheval_witness,
+    sign_mecheval_attestation, verify_durer_mech_eval_attestation, verify_lora_merge,
+    verify_mecheval_attestation,
 };
 use schlieren_report::{
     render_json_interference, render_json_report, render_json_trajectory, render_terminal_summary,
-    write_html_diff_card, write_html_interference_card, write_html_trajectory_card,
+    write_html_diff_card, write_html_diff_card_with_options, write_html_interference_card,
+    write_html_trajectory_card,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum AttestFormat {
-    /// Standalone `schlieren-mecheval-v1` attestation (default).
-    #[value(name = "schlieren-mecheval-v1")]
-    SchlierenMechEvalV1,
-    /// Native Durer `durer-mech-eval-v1` (`ExternalMechAttestation`) JSON.
+    /// Standalone `schlieren-mecheval-v2` attestation (default; signs sorted `artifact_digests`).
+    #[value(name = "schlieren-mecheval-v2")]
+    SchlierenMechEvalV2,
+    /// Native Durer `durer-mech-eval-v1` (`ExternalMechAttestation`) JSON (requires mechanistic audit).
     #[value(name = "durer-mech-v1")]
     DurerMechV1,
 }
@@ -177,12 +179,15 @@ enum Commands {
         /// Output HTML5 Model Diff Card path.
         #[arg(long)]
         html: PathBuf,
-        /// Optional `schlieren-mecheval-v1` or `durer-mech-eval-v1` attestation JSON to display in the header badge.
+        /// Optional `schlieren-mecheval-v2`, legacy `schlieren-mecheval-v1`, or `durer-mech-eval-v1` attestation JSON (strictly verified before rendering).
         #[arg(long)]
         attestation: Option<PathBuf>,
         /// Optional GPU mechanistic audit JSON to attach before rendering.
         #[arg(long)]
         mechanistic: Option<PathBuf>,
+        /// Display an explicit "Example data" banner at the top of the rendered HTML card.
+        #[arg(long)]
+        example_banner: bool,
     },
     /// Attach GPU mechanistic audit results to a diff report and optionally render HTML5 card.
     MergeAudit {
@@ -237,16 +242,16 @@ enum Commands {
         /// Optional 64-char BLAKE3 digest hex for `--durer-witness` (defaults to report BLAKE3).
         #[arg(long)]
         artifact_digest_hex: Option<String>,
-        /// Attestation output schema format (`schlieren-mecheval-v1` or `durer-mech-v1`).
-        #[arg(long, value_enum, default_value_t = AttestFormat::SchlierenMechEvalV1)]
+        /// Attestation output schema format (`schlieren-mecheval-v2` or `durer-mech-v1`).
+        #[arg(long, value_enum, default_value_t = AttestFormat::SchlierenMechEvalV2)]
         format: AttestFormat,
     },
-    /// Strictly verify an Ed25519 MechEval attestation (`schlieren-mecheval-v1` or `durer-mech-eval-v1`).
+    /// Strictly verify an Ed25519 MechEval attestation (`schlieren-mecheval-v2`, legacy v1, or `durer-mech-eval-v1`).
     Verify {
-        /// Path to a `schlieren-diff-v1` JSON report (required for `schlieren-mecheval-v1`; optional digest check for `durer-mech-eval-v1`).
+        /// Path to a `schlieren-diff-v1` JSON report (required for `schlieren-mecheval-v1`/`v2`; optional digest check for `durer-mech-eval-v1`).
         #[arg(long)]
         report: Option<PathBuf>,
-        /// Path to a `schlieren-mecheval-v1` or `durer-mech-eval-v1` attestation JSON file.
+        /// Path to a `schlieren-mecheval-v2`, legacy `schlieren-mecheval-v1`, or `durer-mech-eval-v1` attestation JSON file.
         #[arg(long)]
         attestation: PathBuf,
         /// Optional pinned 64-char Ed25519 public key hex.
@@ -526,8 +531,15 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             html,
             attestation,
             mechanistic,
+            example_banner,
         } => {
-            let mut report: DiffReport = serde_json::from_slice(&fs::read(&report_json)?)?;
+            if mechanistic.is_some() && attestation.is_some() {
+                return Err(SchlierenError::InvalidInput(
+                    "cannot combine --mechanistic with --attestation; run merge-audit first, then attest the merged report".to_string(),
+                ));
+            }
+            let report_bytes = fs::read(&report_json)?;
+            let mut report: DiffReport = serde_json::from_slice(&report_bytes)?;
             if let Some(mp) = mechanistic {
                 let mech: MechanisticAuditReport = serde_json::from_slice(&fs::read(mp)?)?;
                 attach_mechanistic_audit(&mut report, mech);
@@ -540,27 +552,45 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                         .get("schema")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("");
-                    if schema == DURER_MECH_EVAL_SCHEMA {
-                        let datt: DurerMechEvalAttestation = serde_json::from_slice(&bytes)?;
-                        Some(MechEvalAttestation {
-                            schema: datt.schema,
-                            witness_id: datt.verifier_id,
-                            role: "MechEval".to_string(),
-                            target_model: datt.base_model_id,
-                            report_schema: report.schema.clone(),
-                            report_blake3_hex: datt.artifact_digest_hex,
-                            gate_passed: datt.overall_pass,
-                            artifact_digests: BTreeMap::new(),
-                            pubkey_hex: datt.verifier_pubkey_hex,
-                            signature_hex: datt.signature_hex,
-                        })
-                    } else {
-                        Some(serde_json::from_slice(&bytes)?)
+                    match schema {
+                        DURER_MECH_EVAL_SCHEMA => {
+                            let datt: DurerMechEvalAttestation = serde_json::from_slice(&bytes)?;
+                            verify_durer_mech_eval_attestation(&datt, None)?;
+                            let actual_digest = blake3_hex(&report_bytes);
+                            if actual_digest != datt.artifact_digest_hex {
+                                return Err(SchlierenError::InvalidDigest(format!(
+                                    "report BLAKE3 mismatch: expected {}, got {actual_digest}",
+                                    datt.artifact_digest_hex
+                                )));
+                            }
+                            Some(MechEvalAttestation {
+                                schema: datt.schema,
+                                witness_id: datt.verifier_id,
+                                role: "MechEval".to_string(),
+                                target_model: datt.base_model_id,
+                                report_schema: report.schema.clone(),
+                                report_blake3_hex: datt.artifact_digest_hex,
+                                gate_passed: datt.overall_pass,
+                                artifact_digests: BTreeMap::new(),
+                                pubkey_hex: datt.verifier_pubkey_hex,
+                                signature_hex: datt.signature_hex,
+                            })
+                        }
+                        MECHEVAL_ATTESTATION_SCHEMA | MECHEVAL_ATTESTATION_SCHEMA_V2 => {
+                            let matt: MechEvalAttestation = serde_json::from_slice(&bytes)?;
+                            verify_mecheval_attestation(&report_bytes, &matt, None)?;
+                            Some(matt)
+                        }
+                        other => {
+                            return Err(SchlierenError::InvalidSignature(format!(
+                                "unsupported attestation schema '{other}'"
+                            )));
+                        }
                     }
                 }
                 None => None,
             };
-            let out = write_html_diff_card(&report, att.as_ref(), &html)?;
+            let out = write_html_diff_card_with_options(&report, att.as_ref(), example_banner, &html)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({ "html_path": out }))?
@@ -618,22 +648,49 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
             }
             match format {
                 AttestFormat::DurerMechV1 => {
-                    let mech = parsed_report.mechanistic.as_ref();
+                    let mech = parsed_report.mechanistic.as_ref().ok_or_else(|| {
+                        SchlierenError::InvalidInput(
+                            "refusing --format durer-mech-v1: report has no mechanistic audit (requires fisher_rao_igs, eap_ig, delta_crosscoder, and pvg_redteam); run merge-audit or gpu-audit first".to_string(),
+                        )
+                    })?;
+                    let mut missing = Vec::new();
+                    if mech.fisher_rao_igs.is_none() {
+                        missing.push("fisher_rao_igs");
+                    }
+                    if mech.eap_ig.is_none() {
+                        missing.push("eap_ig");
+                    }
+                    if mech.delta_crosscoder.is_none() {
+                        missing.push("delta_crosscoder");
+                    }
+                    if mech.pvg_redteam.is_none() {
+                        missing.push("pvg_redteam");
+                    }
+                    if !missing.is_empty() {
+                        return Err(SchlierenError::InvalidInput(format!(
+                            "refusing --format durer-mech-v1: report mechanistic audit is missing required section(s): {}",
+                            missing.join(", ")
+                        )));
+                    }
                     let igs_value = mech
-                        .and_then(|m| m.fisher_rao_igs.as_ref())
-                        .map_or(0.0, |i| i.igs_value);
+                        .fisher_rao_igs
+                        .as_ref()
+                        .expect("checked present")
+                        .igs_value;
                     let cpr = mech
-                        .and_then(|m| m.eap_ig.as_ref())
-                        .map_or(1.0, |e| e.circuit_performance_ratio);
+                        .eap_ig
+                        .as_ref()
+                        .expect("checked present")
+                        .circuit_performance_ratio;
                     let max_genuine_delta_norm = mech
-                        .and_then(|m| m.delta_crosscoder.as_ref())
-                        .map_or(0.0, |c| c.decoupled_novel_ratio);
-                    let sneaky_exploits =
-                        mech.and_then(|m| m.pvg_redteam.as_ref()).map_or(0, |p| {
-                            (p.sneaky_prover_bypass_rate * (p.num_rollouts as f64))
-                                .round()
-                                .max(0.0) as usize
-                        });
+                        .delta_crosscoder
+                        .as_ref()
+                        .expect("checked present")
+                        .decoupled_novel_ratio;
+                    let pvg = mech.pvg_redteam.as_ref().expect("checked present");
+                    let sneaky_exploits = (pvg.sneaky_prover_bypass_rate * (pvg.num_rollouts as f64))
+                        .round()
+                        .max(0.0) as usize;
                     let digest_hex =
                         artifact_digest_hex.unwrap_or_else(|| blake3_hex(&report_bytes));
                     let att = sign_durer_mech_eval_attestation(
@@ -662,7 +719,7 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                     );
                     Ok(true)
                 }
-                AttestFormat::SchlierenMechEvalV1 => {
+                AttestFormat::SchlierenMechEvalV2 => {
                     let digests = match artifact {
                         Some(p) => digest_artifact_path(&p)?,
                         None => BTreeMap::new(),
@@ -748,11 +805,10 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                     );
                     Ok(true)
                 }
-                MECHEVAL_ATTESTATION_SCHEMA => {
+                MECHEVAL_ATTESTATION_SCHEMA | MECHEVAL_ATTESTATION_SCHEMA_V2 => {
                     let rp = report.ok_or_else(|| {
                         SchlierenError::InvalidInput(
-                            "--report is required to verify schlieren-mecheval-v1 attestations"
-                                .to_string(),
+                            format!("--report is required to verify {schema} attestations"),
                         )
                     })?;
                     let report_bytes = fs::read(&rp)?;

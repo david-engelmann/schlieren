@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_att = sub.add_parser(
         "attest",
-        help="Sign an Ed25519 MechEval attestation (schlieren-mecheval-v1 or durer-mech-v1)",
+        help="Sign an Ed25519 MechEval attestation (schlieren-mecheval-v2 or durer-mech-v1)",
     )
     p_att.add_argument("--report", required=True)
     p_att.add_argument("--key", required=True)
@@ -147,8 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     p_att.add_argument(
         "--format",
         dest="att_format",
-        choices=["schlieren-mecheval-v1", "durer-mech-v1"],
-        default="schlieren-mecheval-v1",
+        choices=["schlieren-mecheval-v2", "durer-mech-v1"],
+        default="schlieren-mecheval-v2",
     )
     p_att.add_argument("--witness-id", default="schlieren_mecheval_1")
     p_att.add_argument("--target-model")
@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ver = sub.add_parser(
         "verify",
-        help="Verify an Ed25519 MechEval attestation (schlieren-mecheval-v1 or durer-mech-eval-v1)",
+        help="Verify an Ed25519 MechEval attestation (schlieren-mecheval-v2, legacy v1, or durer-mech-eval-v1)",
     )
     p_ver.add_argument("--report")
     p_ver.add_argument("--attestation", required=True)
@@ -261,22 +261,33 @@ def main(argv: list[str] | None = None) -> int:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         if args.att_format == "durer-mech-v1":
-            mech = parsed_report.get("mechanistic") or {}
-            igs_val = float((mech.get("fisher_rao_igs") or {}).get("igs_value", 0.0))
-            cpr_val = float((mech.get("eap_ig") or {}).get("circuit_performance_ratio", 1.0))
-            delta_val = float(
-                (mech.get("delta_crosscoder") or {}).get("decoupled_novel_ratio", 0.0)
-            )
-            pvg = mech.get("pvg_redteam")
-            sneaky = 0
-            if pvg is not None:
-                sneaky = max(
-                    0,
-                    round(
-                        float(pvg.get("sneaky_prover_bypass_rate", 0.0))
-                        * int(pvg.get("num_rollouts", 0))
-                    ),
+            mech = parsed_report.get("mechanistic")
+            if not isinstance(mech, dict):
+                raise ValueError(
+                    "refusing --format durer-mech-v1: report has no mechanistic audit "
+                    "(requires fisher_rao_igs, eap_ig, delta_crosscoder, and pvg_redteam); "
+                    "run merge-audit or gpu-audit first"
                 )
+            required_sections = (
+                "fisher_rao_igs",
+                "eap_ig",
+                "delta_crosscoder",
+                "pvg_redteam",
+            )
+            missing = [name for name in required_sections if not isinstance(mech.get(name), dict)]
+            if missing:
+                raise ValueError(
+                    "refusing --format durer-mech-v1: report mechanistic audit is missing "
+                    f"required section(s): {', '.join(missing)}"
+                )
+            igs_val = float(mech["fisher_rao_igs"]["igs_value"])
+            cpr_val = float(mech["eap_ig"]["circuit_performance_ratio"])
+            delta_val = float(mech["delta_crosscoder"]["decoupled_novel_ratio"])
+            pvg = mech["pvg_redteam"]
+            sneaky = max(
+                0,
+                round(float(pvg["sneaky_prover_bypass_rate"]) * int(pvg["num_rollouts"])),
+            )
             digest_hex = args.artifact_digest_hex or blake3_hex(report_bytes)
             att_obj = sign_durer_mech_eval_attestation(
                 signing_key_hex=sk_hex,
@@ -354,11 +365,9 @@ def main(argv: list[str] | None = None) -> int:
                 + "\n"
             )
             return 0
-        if schema == "schlieren-mecheval-v1":
+        if schema in ("schlieren-mecheval-v1", "schlieren-mecheval-v2"):
             if not args.report:
-                raise ValueError(
-                    "--report is required to verify schlieren-mecheval-v1 attestations"
-                )
+                raise ValueError(f"--report is required to verify {schema} attestations")
             rep_text = Path(args.report).read_text(encoding="utf-8")
             verify_attestation(rep_text, att_obj, expected_pubkey_hex=args.pubkey_hex)
             sys.stdout.write(

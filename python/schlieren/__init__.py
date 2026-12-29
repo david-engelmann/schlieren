@@ -83,6 +83,7 @@ def render_html_card(
     report: dict[str, Any] | str,
     *,
     attestation: dict[str, Any] | str | None = None,
+    example_banner: bool = False,
 ) -> str:
     """Render a zero-CDN interactive HTML5 Model Diff Card from a diff report."""
     rep_json = report if isinstance(report, str) else json.dumps(report)
@@ -91,7 +92,9 @@ def render_html_card(
         if attestation is None
         else (attestation if isinstance(attestation, str) else json.dumps(attestation))
     )
-    return _native.render_html_diff_card(rep_json, attestation_json=att_json)
+    return _native.render_html_diff_card(
+        rep_json, attestation_json=att_json, example_banner=example_banner
+    )
 
 
 def generate_keypair() -> tuple[str, str]:
@@ -106,7 +109,7 @@ def sign_attestation(
     witness_id: str = "schlieren_mecheval_1",
     target_model: str | None = None,
 ) -> dict[str, Any]:
-    """Sign a standalone `schlieren-mecheval-v1` Ed25519 attestation."""
+    """Sign a standalone `schlieren-mecheval-v2` Ed25519 attestation."""
     rep_json = report if isinstance(report, str) else json.dumps(report)
     raw = _native.sign_mecheval_attestation_json(
         rep_json,
@@ -201,10 +204,12 @@ def analyze_trajectory(
     return json.loads(raw)
 
 
-def render_html_trajectory_card(report: dict[str, Any] | str) -> str:
+def render_html_trajectory_card(
+    report: dict[str, Any] | str, *, example_banner: bool = False
+) -> str:
     """Render a zero-CDN interactive HTML5 Trajectory Card from a trajectory report."""
     rep_json = report if isinstance(report, str) else json.dumps(report)
-    return _native.render_html_trajectory_card(rep_json)
+    return _native.render_html_trajectory_card(rep_json, example_banner=example_banner)
 
 
 def verify_lora_merge(
@@ -245,10 +250,12 @@ def analyze_lora_interference(
     return json.loads(raw)
 
 
-def render_html_interference_card(report: dict[str, Any] | str) -> str:
+def render_html_interference_card(
+    report: dict[str, Any] | str, *, example_banner: bool = False
+) -> str:
     """Render a zero-CDN interactive HTML5 LoRA Chain Interference Card."""
     rep_json = report if isinstance(report, str) else json.dumps(report)
-    return _native.render_html_interference_card(rep_json)
+    return _native.render_html_interference_card(rep_json, example_banner=example_banner)
 
 
 def sign_durer_mech_eval_attestation(

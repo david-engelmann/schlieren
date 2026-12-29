@@ -253,7 +253,10 @@ def main(argv: list[str] | None = None) -> None:
         )
         out_html = Path(args.out)
         out_html.parent.mkdir(parents=True, exist_ok=True)
-        out_html.write_text(schlieren.render_html_card(merged, attestation=att), encoding="utf-8")
+        out_html.write_text(
+            schlieren.render_html_card(merged, attestation=att, example_banner=True),
+            encoding="utf-8",
+        )
 
         # Synthetic 3-round PEFT LoRA chain modeling compounding RFT updates.
         r1_dir = root / "round_1_rft"
@@ -289,7 +292,9 @@ def main(argv: list[str] | None = None) -> None:
             )
         out_inter = Path(args.interference_out)
         out_inter.parent.mkdir(parents=True, exist_ok=True)
-        out_inter.write_text(schlieren.render_html_interference_card(inter), encoding="utf-8")
+        out_inter.write_text(
+            schlieren.render_html_interference_card(inter, example_banner=True), encoding="utf-8"
+        )
 
         traj = schlieren.analyze_trajectory(
             [base_dir, step1_dir, step2_dir, cand_dir], max_spectral_norm=0.25
@@ -313,7 +318,9 @@ def main(argv: list[str] | None = None) -> None:
 
         out_traj = Path(args.trajectory_out)
         out_traj.parent.mkdir(parents=True, exist_ok=True)
-        out_traj.write_text(schlieren.render_html_trajectory_card(traj), encoding="utf-8")
+        out_traj.write_text(
+            schlieren.render_html_trajectory_card(traj, example_banner=True), encoding="utf-8"
+        )
 
         max_spec = merged["summary"]["max_spectral_norm"]
         print(

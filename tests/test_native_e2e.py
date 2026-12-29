@@ -87,6 +87,7 @@ def test_diff_inspect_report_and_attestation_roundtrip(tmp_path: Path) -> None:
     sk_hex, pk_hex = schlieren.generate_keypair()
     rep_json = json.dumps(rep)
     att = schlieren.sign_attestation(rep_json, sk_hex, witness_id="py_mech_1")
+    assert att["schema"] == "schlieren-mecheval-v2"
     assert schlieren.verify_attestation(rep_json, att, expected_pubkey_hex=pk_hex) is True
 
     tampered_rep = dict(rep)
@@ -98,6 +99,11 @@ def test_diff_inspect_report_and_attestation_roundtrip(tmp_path: Path) -> None:
     assert html.startswith("<!DOCTYPE html>")
     assert html.isascii()
     assert "py_mech_1" in html
+
+    forged_att = dict(att)
+    forged_att["signature_hex"] = "00" * 64
+    with pytest.raises(ValueError):
+        schlieren.render_html_card(rep, attestation=forged_att)
 
     durer_wit = schlieren.sign_durer_witness(
         witness_id="mech_witness_1",
@@ -374,12 +380,86 @@ def test_python_cli_v050_parity(tmp_path: Path) -> None:
     key_path = tmp_path / "mech.sk"
     key_path.write_text(sk_hex + "\n", encoding="utf-8")
     durer_att = tmp_path / "durer_mech.json"
-    assert (
+    with pytest.raises(ValueError, match="no mechanistic audit"):
         cli_main(
             [
                 "attest",
                 "--report",
                 str(diff_json),
+                "--key",
+                str(key_path),
+                "--out",
+                str(durer_att),
+                "--format",
+                "durer-mech-v1",
+                "--witness-id",
+                "py_cli_v05",
+            ]
+        )
+
+    mech_json = tmp_path / "mech.json"
+    mech_json.write_text(
+        json.dumps(
+            {
+                "fisher_rao_igs": {
+                    "igs_value": 0.012,
+                    "per_layer_igs": {"layer_0": 0.012},
+                    "num_samples": 64,
+                    "damping": 1e-6,
+                    "anchor_dataset": "anchor",
+                    "passed": True,
+                },
+                "delta_crosscoder": {
+                    "total_latents": 16,
+                    "shared_features": 12,
+                    "novel_candidate_features": 1,
+                    "mneme_filtered_shrinkage_count": 0,
+                    "decoupled_novel_ratio": 0.02,
+                    "reconstruction_r2": 0.96,
+                    "passed": True,
+                },
+                "eap_ig": {
+                    "ig_steps": 5,
+                    "circuit_performance_ratio": 0.99,
+                    "cpr_threshold": 0.98,
+                    "preserved_edges": 10,
+                    "total_edges": 10,
+                    "jumprelu_clt_l0": 4.0,
+                    "bilinear_qk_max_drift": 0.002,
+                    "passed": True,
+                },
+                "pvg_redteam": {
+                    "goodhart_gap": 0.0,
+                    "sneaky_prover_bypass_rate": 0.0,
+                    "verifier_accuracy": 1.0,
+                    "num_rollouts": 32,
+                    "passed": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged_json = tmp_path / "diff_merged.json"
+    assert (
+        cli_main(
+            [
+                "merge-audit",
+                "--report",
+                str(diff_json),
+                "--mechanistic",
+                str(mech_json),
+                "--out",
+                str(merged_json),
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli_main(
+            [
+                "attest",
+                "--report",
+                str(merged_json),
                 "--key",
                 str(key_path),
                 "--out",
@@ -398,7 +478,7 @@ def test_python_cli_v050_parity(tmp_path: Path) -> None:
             [
                 "verify",
                 "--report",
-                str(diff_json),
+                str(merged_json),
                 "--attestation",
                 str(durer_att),
                 "--pubkey-hex",

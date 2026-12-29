@@ -120,6 +120,7 @@ fn cli_diff_report_attest_verify_and_gate_fail() {
     assert!(att_out.status.success());
     let att_stdout = String::from_utf8(att_out.stdout).unwrap();
     assert!(att_stdout.contains("\"MechEval\""));
+    assert!(att_stdout.contains("\"schlieren-mecheval-v2\""));
 
     assert!(
         Command::new(bin)
@@ -129,6 +130,100 @@ fn cli_diff_report_attest_verify_and_gate_fail() {
                 report_json.to_str().unwrap(),
                 "--attestation",
                 att_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // Issue #2.1: forged attestation passed to `schlieren report` must fail closed (exit 1)
+    // and never emit an ATTESTED badge.
+    let mut forged_val: serde_json::Value =
+        serde_json::from_slice(&fs::read(&att_path).unwrap()).unwrap();
+    forged_val["signature_hex"] = serde_json::Value::String("00".repeat(64));
+    forged_val["report_blake3_hex"] = serde_json::Value::String("11".repeat(32));
+    let forged_path = dir.path().join("forged.json");
+    let forged_html = dir.path().join("forged_card.html");
+    fs::write(&forged_path, serde_json::to_vec_pretty(&forged_val).unwrap()).unwrap();
+    assert!(
+        !Command::new(bin)
+            .args([
+                "verify",
+                "--report",
+                report_json.to_str().unwrap(),
+                "--attestation",
+                forged_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let forged_rep_out = Command::new(bin)
+        .args([
+            "report",
+            report_json.to_str().unwrap(),
+            "--attestation",
+            forged_path.to_str().unwrap(),
+            "--html",
+            forged_html.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(forged_rep_out.status.code(), Some(1));
+    assert!(!forged_html.exists());
+
+    // Issue #2.3: artifact_digests are signed under schlieren-mecheval-v2; zeroing any digest fails verify.
+    let art_att_path = dir.path().join("att_art.json");
+    let art_att_out = Command::new(bin)
+        .args([
+            "attest",
+            "--report",
+            report_json.to_str().unwrap(),
+            "--key",
+            sk_path.to_str().unwrap(),
+            "--artifact",
+            cand.to_str().unwrap(),
+            "--out",
+            art_att_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(art_att_out.status.success());
+    assert!(
+        Command::new(bin)
+            .args([
+                "verify",
+                "--report",
+                report_json.to_str().unwrap(),
+                "--attestation",
+                art_att_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut art_tampered: serde_json::Value =
+        serde_json::from_slice(&fs::read(&art_att_path).unwrap()).unwrap();
+    assert_eq!(art_tampered["schema"], "schlieren-mecheval-v2");
+    let map = art_tampered["artifact_digests"].as_object_mut().unwrap();
+    assert!(!map.is_empty());
+    for v in map.values_mut() {
+        *v = serde_json::Value::String("0".repeat(64));
+    }
+    let art_tampered_path = dir.path().join("att_art_tampered.json");
+    fs::write(
+        &art_tampered_path,
+        serde_json::to_vec_pretty(&art_tampered).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !Command::new(bin)
+            .args([
+                "verify",
+                "--report",
+                report_json.to_str().unwrap(),
+                "--attestation",
+                art_tampered_path.to_str().unwrap(),
             ])
             .status()
             .unwrap()
@@ -331,11 +426,149 @@ fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
             .unwrap()
             .success()
     );
-    let attest_out = Command::new(bin)
+    // Issue #2.2: refuse --format durer-mech-v1 when report has no mechanistic audit.
+    let no_mech_out = Command::new(bin)
         .args([
             "attest",
             "--report",
             diff_json.to_str().unwrap(),
+            "--key",
+            sk_path.to_str().unwrap(),
+            "--out",
+            durer_att_path.to_str().unwrap(),
+            "--format",
+            "durer-mech-v1",
+            "--witness-id",
+            "schlieren-v0.5",
+        ])
+        .output()
+        .unwrap();
+    assert!(!no_mech_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&no_mech_out.stderr).contains("no mechanistic audit"),
+        "stderr={}",
+        String::from_utf8_lossy(&no_mech_out.stderr)
+    );
+    assert!(!durer_att_path.exists());
+
+    // Refuse partial mechanistic audit missing required sections.
+    let partial_mech_path = dir.path().join("partial_mech.json");
+    let partial_report_path = dir.path().join("diff_partial_mech.json");
+    fs::write(
+        &partial_mech_path,
+        serde_json::json!({
+            "fisher_rao_igs": {
+                "igs_value": 0.012,
+                "per_layer_igs": {"layer_0": 0.012},
+                "num_samples": 64,
+                "damping": 1e-6,
+                "anchor_dataset": "anchor",
+                "passed": true
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(
+        Command::new(bin)
+            .args([
+                "merge-audit",
+                "--report",
+                diff_json.to_str().unwrap(),
+                "--mechanistic",
+                partial_mech_path.to_str().unwrap(),
+                "--out",
+                partial_report_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let partial_out = Command::new(bin)
+        .args([
+            "attest",
+            "--report",
+            partial_report_path.to_str().unwrap(),
+            "--key",
+            sk_path.to_str().unwrap(),
+            "--out",
+            durer_att_path.to_str().unwrap(),
+            "--format",
+            "durer-mech-v1",
+        ])
+        .output()
+        .unwrap();
+    assert!(!partial_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&partial_out.stderr).contains("pvg_redteam"),
+        "stderr={}",
+        String::from_utf8_lossy(&partial_out.stderr)
+    );
+
+    // Attach complete mechanistic audit, then attest and verify durer-mech-eval-v1.
+    let full_mech_path = dir.path().join("full_mech.json");
+    let merged_json = dir.path().join("diff_merged.json");
+    fs::write(
+        &full_mech_path,
+        serde_json::json!({
+            "fisher_rao_igs": {
+                "igs_value": 0.012,
+                "per_layer_igs": {"layer_0": 0.012},
+                "num_samples": 64,
+                "damping": 1e-6,
+                "anchor_dataset": "anchor",
+                "passed": true
+            },
+            "delta_crosscoder": {
+                "total_latents": 16,
+                "shared_features": 12,
+                "novel_candidate_features": 1,
+                "mneme_filtered_shrinkage_count": 0,
+                "decoupled_novel_ratio": 0.02,
+                "reconstruction_r2": 0.96,
+                "passed": true
+            },
+            "eap_ig": {
+                "ig_steps": 5,
+                "circuit_performance_ratio": 0.99,
+                "cpr_threshold": 0.98,
+                "preserved_edges": 10,
+                "total_edges": 10,
+                "jumprelu_clt_l0": 4.0,
+                "bilinear_qk_max_drift": 0.002,
+                "passed": true
+            },
+            "pvg_redteam": {
+                "goodhart_gap": 0.0,
+                "sneaky_prover_bypass_rate": 0.0,
+                "verifier_accuracy": 1.0,
+                "num_rollouts": 32,
+                "passed": true
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(
+        Command::new(bin)
+            .args([
+                "merge-audit",
+                "--report",
+                diff_json.to_str().unwrap(),
+                "--mechanistic",
+                full_mech_path.to_str().unwrap(),
+                "--out",
+                merged_json.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let attest_out = Command::new(bin)
+        .args([
+            "attest",
+            "--report",
+            merged_json.to_str().unwrap(),
             "--key",
             sk_path.to_str().unwrap(),
             "--out",
@@ -372,7 +605,7 @@ fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
             .args([
                 "verify",
                 "--report",
-                diff_json.to_str().unwrap(),
+                merged_json.to_str().unwrap(),
                 "--attestation",
                 durer_att_path.to_str().unwrap(),
             ])
@@ -380,12 +613,12 @@ fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
             .unwrap()
             .success()
     );
-    // Render HTML diff card with durer-mech-eval-v1 attestation badge.
+    // Render HTML diff card with verified durer-mech-eval-v1 attestation badge.
     let badged_html = dir.path().join("badged_durer.html");
     let rep_out = Command::new(bin)
         .args([
             "report",
-            diff_json.to_str().unwrap(),
+            merged_json.to_str().unwrap(),
             "--html",
             badged_html.to_str().unwrap(),
             "--attestation",
@@ -403,14 +636,56 @@ fn cli_interference_durer_mech_v1_and_trajectory_tv_heatmap() {
     assert!(badged_str.contains("schlieren-v0.5"));
     assert!(badged_str.contains("ATTESTED:"));
     assert!(!badged_str.contains("</thead>\n\\"));
-    // Tampering report fails bound verify.
-    fs::write(&diff_json, b"{}").unwrap();
+    // Forged durer-mech-eval-v1 attestation fails `schlieren report` closed.
+    let mut forged_durer = att_val.clone();
+    forged_durer["signature_hex"] = serde_json::Value::String("00".repeat(64));
+    let forged_durer_path = dir.path().join("forged_durer.json");
+    let forged_durer_html = dir.path().join("forged_durer.html");
+    fs::write(
+        &forged_durer_path,
+        serde_json::to_vec_pretty(&forged_durer).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !Command::new(bin)
+            .args([
+                "report",
+                merged_json.to_str().unwrap(),
+                "--html",
+                forged_durer_html.to_str().unwrap(),
+                "--attestation",
+                forged_durer_path.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(!forged_durer_html.exists());
+    // Combining --mechanistic and --attestation on `report` must fail closed.
+    assert!(
+        !Command::new(bin)
+            .args([
+                "report",
+                diff_json.to_str().unwrap(),
+                "--mechanistic",
+                full_mech_path.to_str().unwrap(),
+                "--attestation",
+                durer_att_path.to_str().unwrap(),
+                "--html",
+                forged_durer_html.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Tampering report fails bound verify and report.
+    fs::write(&merged_json, b"{}").unwrap();
     assert!(
         !Command::new(bin)
             .args([
                 "verify",
                 "--report",
-                diff_json.to_str().unwrap(),
+                merged_json.to_str().unwrap(),
                 "--attestation",
                 durer_att_path.to_str().unwrap(),
             ])

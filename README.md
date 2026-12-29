@@ -48,10 +48,10 @@ Named after Schlieren optical imaging, which exposes invisible refractive densit
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/tv-vs-pinsker-dark.png"/>
-  <img src="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/tv-vs-pinsker-light.png" alt="Measured total-variation drift runs 7-8x below the Pinsker KL bound sqrt(KL / 2) across Qwen3-0.6B compounding runs" width="100%"/>
+  <img src="https://raw.githubusercontent.com/david-engelmann/schlieren/main/docs/assets/tv-vs-pinsker-light.png" alt="Measured total-variation drift runs 6.8x to 8.2x below the Pinsker KL bound sqrt(KL / 2) across four single-round Qwen3-0.6B runs" width="100%"/>
 </picture>
 
-Across multi-round compounding runs on `Qwen/Qwen3-0.6B`, measured mean total-variation (TV) drift sits **6.8x to 8.2x below** the Pinsker upper bound `sqrt(KL / 2)` (and up to **15.1x below** on `Qwen/Qwen3-8B` in `trialproof`'s 23-model CN/US/EU sweep). `schlieren v0.5` visualizes that gap natively alongside **exact factorized LoRA chain interference** (`cos(Delta_r, Delta_{r-1})`, `parent_cosine`, `undone_share`, `output_overlap`, `chance_overlap`, principal angles, and cumulative vs. path-length `drift_efficiency`) without materializing dense `B @ A` matrices.
+In four single-round runs on Qwen3-0.6B the measured drift was 6.8x to 8.2x below the bound. In the two fourth-round runs it was 4.3x and 6.7x below. (On `Qwen/Qwen3-8B` in `trialproof`'s 23-model CN/US/EU sweep, it reached up to **15.1x below**.) `schlieren v0.5` visualizes that gap natively alongside **exact factorized LoRA chain interference** (`cos(Delta_r, Delta_{r-1})`, `parent_cosine`, `undone_share`, `output_overlap`, `chance_overlap`, principal angles, and cumulative vs. path-length `drift_efficiency`) without materializing dense `B @ A` matrices.
 
 ## Capabilities at a Glance
 
@@ -60,7 +60,7 @@ Across multi-round compounding runs on `Qwen/Qwen3-0.6B`, measured mean total-va
 | **Rust CPU Core** (`schlieren-core`) | Zero-copy `memmap2` single/sharded `safetensors` & **GGUF v2/v3** (`F32`, `F16`, `BF16`, `Q4_0`, `Q8_0`), parallel `std::thread::scope` diffing, fail-closed `NaN`/`Inf` rejection across 6 dtypes (`F64`, `F32`, `F16`, `BF16`, `F8_E4M3`, `F8_E5M2`), exact factorized QR + Jacobi SVD, **Shuttleworth Intruder Dimension** scores, **Merge Verifier** (`W_merged == W_base + scale * B @ A`), **Trajectory** tortuosity, and **Factorized LoRA Chain Interference**. |
 | **GMT-Hybrid Symmetry** | Per-head GQA `S_H` decomposition, `MoE` router drift & expert specialization (`expert_frob_cv`, `min_expert_cosine`), `DoRA` direction vs. magnitude split, `GatedDeltaNet` orthogonal `O(d_k)` stacked-QR self/cross-Gram drift, interleaved gated `q_proj` splitting, `Gemma4ClippableLinear` `.linear` wrapper normalization, `Gemma 4` shared `attention_k_eq_v` layers, `Inkling2Loop` &amp; `GptOss` presets, and `mxfp4`/`modelopt` quantization detection. |
 | **PyTorch GPU Audits** (`schlieren.backends`) | `K-FAC` & diagonal **Fisher-Rao IGS**, `BatchTopK` **Delta-Crosscoder + MNEME** artifact filtering, 5-step causal **EAP-IG** (`>= 98%` CPR target) + STE `JumpReLU` CLT + bilinear `QK` drift, **Linear CKA** representation drift, **Contrastive Logit Amplification**, **PVG** Goodhart red-teaming, built-in OOD probe pack, and zero-download remote HF Hub `Range` header inspection. |
-| **Reports & Attestations** (`schlieren-report`) | Single-file, zero-CDN, XSS-escaped ASCII HTML5 **Model Diff**, **Trajectory** (TV vs. Pinsker KL + cosine heatmap), and **LoRA Interference** cards; ASCII `--summary` terminal tables; strict Ed25519 attestations (`schlieren-mecheval-v1`, native `durer-mech-eval-v1`, and `DURER-COMMIT-V1` witness compatibility). |
+| **Reports & Attestations** (`schlieren-report`) | Single-file, zero-CDN, XSS-escaped ASCII HTML5 **Model Diff**, **Trajectory** (TV vs. Pinsker KL + cosine heatmap), and **LoRA Interference** cards; ASCII `--summary` terminal tables; strict Ed25519 attestations (`schlieren-mecheval-v2`, legacy `schlieren-mecheval-v1` verify, native `durer-mech-eval-v1`, and `DURER-COMMIT-V1` witness compatibility). |
 
 ## Architecture
 
@@ -88,9 +88,6 @@ pip install schlieren
 
 # Python + PyTorch GPU/Colab mechanistic & curvature audits
 pip install "schlieren[gpu]"
-
-# Homebrew (macOS arm64 / Linux x86_64)
-brew install david-engelmann/schlieren/schlieren
 ```
 
 ## Quickstart
@@ -124,10 +121,11 @@ schlieren verify-merge --base ./base --adapter ./lora --merged ./merged_model
 # Turnkey GPU / Colab audit (Rust geometry + K-FAC Fisher-Rao IGS + Causal EAP-IG + HTML5 + Ed25519)
 python -m schlieren gpu-audit ./base_model ./candidate_model --html card.html --attest-key mecheval.sk
 
-# Sign & verify Ed25519 attestations (schlieren-mecheval-v1 or native durer-mech-eval-v1)
+# Sign & verify Ed25519 attestations (schlieren-mecheval-v2 or native durer-mech-eval-v1)
+# Note: --format durer-mech-v1 requires a complete mechanistic audit (via merge-audit or gpu-audit)
 schlieren keygen --out mecheval.sk
 schlieren attest --report diff.json --key mecheval.sk --out attestation.json
-schlieren attest --report diff.json --key mecheval.sk --format durer-mech-v1 --out durer_mech.json
+schlieren attest --report merged_audit.json --key mecheval.sk --format durer-mech-v1 --out durer_mech.json
 schlieren verify --report diff.json --attestation attestation.json
 schlieren verify --attestation durer_mech.json
 ```
@@ -160,7 +158,7 @@ See [notebooks/schlieren_colab_gpu_audit.ipynb](notebooks/schlieren_colab_gpu_au
 ## Security &amp; Hard Invariants
 
 - **Fail-closed numerics**: Every tensor decoder rejects `NaN`/`Inf` before metrics run; `durer-mech-eval-v1` rejects non-finite scalars and `overall_pass=false`.
-- **Strict cryptography**: `ed25519-dalek` `verify_strict` over domain-separated canonical payloads (`SCHLIEREN-MECHEVAL-V1\0`, `DURER-MECH-EVAL-V1\0`, `DURER-COMMIT-V1\0`) bound to streaming BLAKE3 digests, with `0600` keyfile enforcement on Unix.
+- **Strict cryptography**: `ed25519-dalek` `verify_strict` over domain-separated canonical payloads (`SCHLIEREN-MECHEVAL-V2\0` binding sorted `artifact_digests`, `DURER-MECH-EVAL-V1\0`, `DURER-COMMIT-V1\0`) bound to streaming BLAKE3 digests, with `0600` keyfile enforcement on Unix.
 - **Path-traversal guard**: Sharded safetensors loaders reject absolute paths and `..` traversal components.
 - **Zero-CDN XSS-escaped output**: Generated HTML5 cards make zero external requests and escape all interpolated strings and embedded JSON payloads.
 

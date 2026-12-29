@@ -9,11 +9,22 @@ use serde::{Deserialize, Serialize};
 use crate::error::SchlierenError;
 use crate::safetensors_io::blake3_hex;
 
-/// Standalone schlieren `MechEval` attestation schema identifier.
+/// Legacy standalone schlieren `MechEval` attestation schema identifier.
+///
+/// Does not sign `artifact_digests`; verification rejects v1 attestations with
+/// non-empty `artifact_digests`.
 pub const MECHEVAL_ATTESTATION_SCHEMA: &str = "schlieren-mecheval-v1";
 
-/// Domain separation prefix for standalone schlieren `MechEval` Ed25519 signatures.
+/// Domain separation prefix for legacy standalone schlieren `MechEval` v1 signatures.
 pub const SCHLIEREN_MECHEVAL_DOMAIN_SEP: &[u8] = b"SCHLIEREN-MECHEVAL-V1\0";
+
+/// Standalone schlieren `MechEval` v2 attestation schema identifier.
+///
+/// Binds sorted `artifact_digests` (`k=v\0` in `BTreeMap` order) under the signature.
+pub const MECHEVAL_ATTESTATION_SCHEMA_V2: &str = "schlieren-mecheval-v2";
+
+/// Domain separation prefix for standalone schlieren `MechEval` v2 Ed25519 signatures.
+pub const SCHLIEREN_MECHEVAL_DOMAIN_SEP_V2: &[u8] = b"SCHLIEREN-MECHEVAL-V2\0";
 
 /// Domain separation prefix compatible with `DURER-COMMIT-V1` Ring-1 `WitnessAttestation`.
 pub const DURER_COMMIT_DOMAIN_SEP: &[u8] = b"DURER-COMMIT-V1\0";
@@ -27,7 +38,7 @@ pub const DURER_MECH_EVAL_DOMAIN_SEP: &[u8] = b"DURER-MECH-EVAL-V1\0";
 /// Standalone Ed25519 `MechEval` attestation bound to a BLAKE3 report digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MechEvalAttestation {
-    /// Attestation schema version (`schlieren-mecheval-v1`).
+    /// Attestation schema version (`schlieren-mecheval-v2`; legacy `schlieren-mecheval-v1` accepted on verify only when `artifact_digests` is empty).
     pub schema: String,
     /// Witness identifier (e.g. `schlieren_mecheval_1`).
     pub witness_id: String,
@@ -41,11 +52,11 @@ pub struct MechEvalAttestation {
     pub report_blake3_hex: String,
     /// Whether the audited report satisfied all configured gate thresholds.
     pub gate_passed: bool,
-    /// Optional artifact file BLAKE3 digests included in the audit provenance.
+    /// Optional artifact file BLAKE3 digests included in the audit provenance (signed in v2).
     pub artifact_digests: BTreeMap<String, String>,
     /// Signer's 32-byte Ed25519 verifying key encoded as 64-char lowercase hex.
     pub pubkey_hex: String,
-    /// 64-byte Ed25519 signature over `canonical_mecheval_message` encoded as 128-char hex.
+    /// 64-byte Ed25519 signature over `canonical_mecheval_message_v2` (or legacy v1) encoded as 128-char hex.
     pub signature_hex: String,
 }
 
@@ -266,7 +277,7 @@ pub fn verify_durer_mech_eval_attestation(
     Ok(())
 }
 
-/// Build the exact domain-separated payload signed for `schlieren-mecheval-v1`.
+/// Build the exact domain-separated payload signed for legacy `schlieren-mecheval-v1`.
 pub fn canonical_mecheval_message(
     witness_id: &str,
     target_model: &str,
@@ -282,6 +293,33 @@ pub fn canonical_mecheval_message(
     msg.extend_from_slice(report_blake3_hex.as_bytes());
     msg.push(0);
     msg.push(u8::from(gate_passed));
+    msg
+}
+
+/// Build the exact domain-separated payload signed for `schlieren-mecheval-v2`,
+/// including all `artifact_digests` in sorted `BTreeMap` order (`k=v\0`).
+pub fn canonical_mecheval_message_v2(
+    witness_id: &str,
+    target_model: &str,
+    report_blake3_hex: &str,
+    gate_passed: bool,
+    artifact_digests: &BTreeMap<String, String>,
+) -> Vec<u8> {
+    let mut msg = Vec::with_capacity(192);
+    msg.extend_from_slice(SCHLIEREN_MECHEVAL_DOMAIN_SEP_V2);
+    msg.extend_from_slice(witness_id.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(target_model.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(report_blake3_hex.as_bytes());
+    msg.push(0);
+    msg.push(u8::from(gate_passed));
+    for (k, v) in artifact_digests {
+        msg.extend_from_slice(k.as_bytes());
+        msg.push(b'=');
+        msg.extend_from_slice(v.as_bytes());
+        msg.push(0);
+    }
     msg
 }
 
@@ -418,7 +456,8 @@ pub fn verify_hex(vk: &VerifyingKey, msg: &[u8], sig_hex: &str) -> Result<(), Sc
     })
 }
 
-/// Sign a `MechEvalAttestation` bound to `report_bytes`.
+/// Sign a `schlieren-mecheval-v2` `MechEvalAttestation` bound to `report_bytes`
+/// and sorted `artifact_digests`.
 pub fn sign_mecheval_attestation(
     report_bytes: &[u8],
     report_schema: &str,
@@ -429,11 +468,17 @@ pub fn sign_mecheval_attestation(
     sk: &SigningKey,
 ) -> MechEvalAttestation {
     let report_blake3_hex = blake3_hex(report_bytes);
-    let msg = canonical_mecheval_message(witness_id, target_model, &report_blake3_hex, gate_passed);
+    let msg = canonical_mecheval_message_v2(
+        witness_id,
+        target_model,
+        &report_blake3_hex,
+        gate_passed,
+        &artifact_digests,
+    );
     let pubkey_hex = hex::encode(sk.verifying_key().to_bytes());
     let signature_hex = sign_hex(sk, &msg);
     MechEvalAttestation {
-        schema: MECHEVAL_ATTESTATION_SCHEMA.to_string(),
+        schema: MECHEVAL_ATTESTATION_SCHEMA_V2.to_string(),
         witness_id: witness_id.to_string(),
         role: "MechEval".to_string(),
         target_model: target_model.to_string(),
@@ -446,13 +491,69 @@ pub fn sign_mecheval_attestation(
     }
 }
 
+/// Strictly verify the schema, role, `artifact_digests` binding, public key, and
+/// Ed25519 signature of a `MechEvalAttestation` (without checking report bytes).
+pub fn verify_mecheval_signature(
+    attestation: &MechEvalAttestation,
+    expected_pubkey_hex: Option<&str>,
+) -> Result<(), SchlierenError> {
+    if attestation.role != "MechEval" {
+        return Err(SchlierenError::InvalidInput(format!(
+            "unexpected witness role '{}'",
+            attestation.role
+        )));
+    }
+    let msg = match attestation.schema.as_str() {
+        MECHEVAL_ATTESTATION_SCHEMA_V2 => canonical_mecheval_message_v2(
+            &attestation.witness_id,
+            &attestation.target_model,
+            &attestation.report_blake3_hex,
+            attestation.gate_passed,
+            &attestation.artifact_digests,
+        ),
+        MECHEVAL_ATTESTATION_SCHEMA => {
+            if !attestation.artifact_digests.is_empty() {
+                return Err(SchlierenError::InvalidSignature(
+                    "schlieren-mecheval-v1 does not sign artifact_digests; re-attest with schlieren-mecheval-v2"
+                        .to_string(),
+                ));
+            }
+            canonical_mecheval_message(
+                &attestation.witness_id,
+                &attestation.target_model,
+                &attestation.report_blake3_hex,
+                attestation.gate_passed,
+            )
+        }
+        other => {
+            return Err(SchlierenError::InvalidInput(format!(
+                "unexpected attestation schema '{other}'"
+            )));
+        }
+    };
+    if let Some(expected_pk) = expected_pubkey_hex
+        && expected_pk.trim() != attestation.pubkey_hex
+    {
+        return Err(SchlierenError::InvalidSignature(
+            "attestation public key does not match pinned key".to_string(),
+        ));
+    }
+
+    let pk_bytes = validate_hex_32(&attestation.pubkey_hex)?;
+    let vk = VerifyingKey::from_bytes(&pk_bytes)
+        .map_err(|e| SchlierenError::InvalidSignature(format!("invalid Ed25519 pubkey: {e}")))?;
+    verify_hex(&vk, &msg, &attestation.signature_hex)
+}
+
 /// Fail-closed verification of a `MechEvalAttestation` against `report_bytes` and optional pinned pubkey.
 pub fn verify_mecheval_attestation(
     report_bytes: &[u8],
     attestation: &MechEvalAttestation,
     expected_pubkey_hex: Option<&str>,
 ) -> Result<(), SchlierenError> {
-    if attestation.schema != MECHEVAL_ATTESTATION_SCHEMA {
+    if attestation.schema != MECHEVAL_ATTESTATION_SCHEMA
+        && attestation.schema != MECHEVAL_ATTESTATION_SCHEMA_V2
+    {
         return Err(SchlierenError::InvalidInput(format!(
             "unexpected attestation schema '{}'",
             attestation.schema
@@ -471,24 +572,7 @@ pub fn verify_mecheval_attestation(
             attestation.report_blake3_hex, actual_digest
         )));
     }
-    if let Some(expected_pk) = expected_pubkey_hex
-        && expected_pk.trim() != attestation.pubkey_hex
-    {
-        return Err(SchlierenError::InvalidSignature(
-            "attestation public key does not match pinned key".to_string(),
-        ));
-    }
-
-    let pk_bytes = validate_hex_32(&attestation.pubkey_hex)?;
-    let vk = VerifyingKey::from_bytes(&pk_bytes)
-        .map_err(|e| SchlierenError::InvalidSignature(format!("invalid Ed25519 pubkey: {e}")))?;
-    let msg = canonical_mecheval_message(
-        &attestation.witness_id,
-        &attestation.target_model,
-        &attestation.report_blake3_hex,
-        attestation.gate_passed,
-    );
-    verify_hex(&vk, &msg, &attestation.signature_hex)
+    verify_mecheval_signature(attestation, expected_pubkey_hex)
 }
 
 /// Sign an optional `DURER-COMMIT-V1` `MechEval` witness fragment.
@@ -549,6 +633,9 @@ mod tests {
         let sk = generate_ed25519_signing_key().unwrap();
         let pk_hex = hex::encode(sk.verifying_key().to_bytes());
         let report_bytes = br#"{"schema":"schlieren-diff-v1","gate":{"passed":true}}"#;
+        let mut digests = BTreeMap::new();
+        digests.insert("b.safetensors".to_string(), "b".repeat(64));
+        digests.insert("a.safetensors".to_string(), "a".repeat(64));
 
         let att = sign_mecheval_attestation(
             report_bytes,
@@ -556,13 +643,55 @@ mod tests {
             true,
             "Qwen/Qwen3-0.6B",
             "mech_1",
-            BTreeMap::new(),
+            digests.clone(),
             &sk,
         );
+        assert_eq!(att.schema, MECHEVAL_ATTESTATION_SCHEMA_V2);
         verify_mecheval_attestation(report_bytes, &att, Some(&pk_hex)).unwrap();
 
         let tampered = br#"{"schema":"schlieren-diff-v1","gate":{"passed":false}}"#;
         assert!(verify_mecheval_attestation(tampered, &att, Some(&pk_hex)).is_err());
+
+        // Tampering with any signed artifact_digests entry must fail verification.
+        let mut bad_digest = att.clone();
+        bad_digest
+            .artifact_digests
+            .insert("a.safetensors".to_string(), "0".repeat(64));
+        assert!(verify_mecheval_attestation(report_bytes, &bad_digest, Some(&pk_hex)).is_err());
+
+        // Removing or adding an artifact_digests entry must fail verification.
+        let mut dropped = att.clone();
+        dropped.artifact_digests.remove("b.safetensors");
+        assert!(verify_mecheval_attestation(report_bytes, &dropped, Some(&pk_hex)).is_err());
+
+        let mut added = att.clone();
+        added
+            .artifact_digests
+            .insert("c.safetensors".to_string(), "c".repeat(64));
+        assert!(verify_mecheval_attestation(report_bytes, &added, Some(&pk_hex)).is_err());
+
+        // Legacy v1 verifies when artifact_digests is empty, but rejects non-empty artifact_digests.
+        let report_digest = blake3_hex(report_bytes);
+        let v1_msg = canonical_mecheval_message("mech_1", "Qwen/Qwen3-0.6B", &report_digest, true);
+        let v1_att = MechEvalAttestation {
+            schema: MECHEVAL_ATTESTATION_SCHEMA.to_string(),
+            witness_id: "mech_1".to_string(),
+            role: "MechEval".to_string(),
+            target_model: "Qwen/Qwen3-0.6B".to_string(),
+            report_schema: "schlieren-diff-v1".to_string(),
+            report_blake3_hex: report_digest,
+            gate_passed: true,
+            artifact_digests: BTreeMap::new(),
+            pubkey_hex: pk_hex.clone(),
+            signature_hex: sign_hex(&sk, &v1_msg),
+        };
+        verify_mecheval_attestation(report_bytes, &v1_att, Some(&pk_hex)).unwrap();
+
+        let mut v1_with_digests = v1_att.clone();
+        v1_with_digests
+            .artifact_digests
+            .insert("model.safetensors".to_string(), "0".repeat(64));
+        assert!(verify_mecheval_attestation(report_bytes, &v1_with_digests, Some(&pk_hex)).is_err());
     }
 
     #[test]

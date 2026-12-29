@@ -4,17 +4,18 @@ use std::path::{Path, PathBuf};
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use pyo3::prelude::*;
 use schlieren_core::{
-    DiffConfig, DiffReport, DurerMechEvalAttestation, DurerTimescale, InterferenceConfig,
-    InterferenceReport, MechEvalAttestation, MechanisticAuditReport, SchlierenError,
-    TrajectoryReport, all_arch_presets, analyze_lora_interference, analyze_trajectory,
-    attach_mechanistic_audit, blake3_hex, detect_architecture, diff_checkpoints,
-    generate_ed25519_signing_key, inspect_artifact, parse_signing_key_hex,
+    DURER_MECH_EVAL_SCHEMA, DiffConfig, DiffReport, DurerMechEvalAttestation, DurerTimescale,
+    InterferenceConfig, InterferenceReport, MechEvalAttestation, MechanisticAuditReport,
+    SchlierenError, TrajectoryReport, all_arch_presets, analyze_lora_interference,
+    analyze_trajectory, attach_mechanistic_audit, blake3_hex, detect_architecture,
+    diff_checkpoints, generate_ed25519_signing_key, inspect_artifact, parse_signing_key_hex,
     sign_durer_mech_eval_attestation, sign_durer_mecheval_witness, sign_mecheval_attestation,
     verify_durer_mech_eval_attestation, verify_lora_merge, verify_mecheval_attestation,
 };
 use schlieren_report::{
-    render_html_diff_card, render_html_interference_card, render_html_trajectory_card,
-    render_json_interference, render_json_report, render_json_trajectory, render_terminal_summary,
+    render_html_diff_card_with_options, render_html_interference_card_with_options,
+    render_html_trajectory_card_with_options, render_json_interference, render_json_report,
+    render_json_trajectory, render_terminal_summary,
 };
 
 fn map_err(err: SchlierenError) -> PyErr {
@@ -71,17 +72,60 @@ fn py_inspect_artifact_json(
 }
 
 #[pyfunction]
-#[pyo3(name = "render_html_diff_card", signature = (report_json, attestation_json=None))]
-fn py_render_html_diff_card(report_json: &str, attestation_json: Option<&str>) -> PyResult<String> {
+#[pyo3(name = "render_html_diff_card", signature = (report_json, attestation_json=None, example_banner=false))]
+fn py_render_html_diff_card(
+    report_json: &str,
+    attestation_json: Option<&str>,
+    example_banner: bool,
+) -> PyResult<String> {
     let report: DiffReport =
         serde_json::from_str(report_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let att: Option<MechEvalAttestation> = match attestation_json {
         Some(raw) => {
-            Some(serde_json::from_str(raw).map_err(|e| PyValueError::new_err(e.to_string()))?)
+            let val: serde_json::Value =
+                serde_json::from_str(raw).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let schema = val
+                .get("schema")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            if schema == DURER_MECH_EVAL_SCHEMA {
+                let datt: DurerMechEvalAttestation =
+                    serde_json::from_str(raw).map_err(|e| PyValueError::new_err(e.to_string()))?;
+                verify_durer_mech_eval_attestation(&datt, None).map_err(map_err)?;
+                let actual = blake3_hex(report_json.as_bytes());
+                if actual != datt.artifact_digest_hex {
+                    return Err(PyValueError::new_err(format!(
+                        "report BLAKE3 mismatch: expected {}, got {actual}",
+                        datt.artifact_digest_hex
+                    )));
+                }
+                Some(MechEvalAttestation {
+                    schema: datt.schema,
+                    witness_id: datt.verifier_id,
+                    role: "MechEval".to_string(),
+                    target_model: datt.base_model_id,
+                    report_schema: report.schema.clone(),
+                    report_blake3_hex: datt.artifact_digest_hex,
+                    gate_passed: datt.overall_pass,
+                    artifact_digests: BTreeMap::new(),
+                    pubkey_hex: datt.verifier_pubkey_hex,
+                    signature_hex: datt.signature_hex,
+                })
+            } else {
+                let matt: MechEvalAttestation =
+                    serde_json::from_str(raw).map_err(|e| PyValueError::new_err(e.to_string()))?;
+                verify_mecheval_attestation(report_json.as_bytes(), &matt, None)
+                    .map_err(map_err)?;
+                Some(matt)
+            }
         }
         None => None,
     };
-    Ok(render_html_diff_card(&report, att.as_ref()))
+    Ok(render_html_diff_card_with_options(
+        &report,
+        att.as_ref(),
+        example_banner,
+    ))
 }
 
 #[pyfunction]
@@ -219,11 +263,17 @@ fn py_analyze_trajectory_json(
 }
 
 #[pyfunction]
-#[pyo3(name = "render_html_trajectory_card")]
-fn py_render_html_trajectory_card(trajectory_json: &str) -> PyResult<String> {
+#[pyo3(name = "render_html_trajectory_card", signature = (trajectory_json, example_banner=false))]
+fn py_render_html_trajectory_card(
+    trajectory_json: &str,
+    example_banner: bool,
+) -> PyResult<String> {
     let rep: TrajectoryReport =
         serde_json::from_str(trajectory_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(render_html_trajectory_card(&rep))
+    Ok(render_html_trajectory_card_with_options(
+        &rep,
+        example_banner,
+    ))
 }
 
 #[pyfunction]
@@ -268,11 +318,17 @@ fn py_analyze_lora_interference_json(
 }
 
 #[pyfunction]
-#[pyo3(name = "render_html_interference_card")]
-fn py_render_html_interference_card(interference_json: &str) -> PyResult<String> {
+#[pyo3(name = "render_html_interference_card", signature = (interference_json, example_banner=false))]
+fn py_render_html_interference_card(
+    interference_json: &str,
+    example_banner: bool,
+) -> PyResult<String> {
     let rep: InterferenceReport = serde_json::from_str(interference_json)
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(render_html_interference_card(&rep))
+    Ok(render_html_interference_card_with_options(
+        &rep,
+        example_banner,
+    ))
 }
 
 #[pyfunction]

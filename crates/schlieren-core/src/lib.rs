@@ -27,12 +27,14 @@ pub use arch::{
 pub use attestation::{
     DURER_COMMIT_DOMAIN_SEP, DURER_MECH_EVAL_DOMAIN_SEP, DURER_MECH_EVAL_SCHEMA,
     DurerMechEvalAttestation, DurerTimescale, DurerWitnessAttestation, MECHEVAL_ATTESTATION_SCHEMA,
-    MechEvalAttestation, SCHLIEREN_MECHEVAL_DOMAIN_SEP, canonical_durer_commit_message,
-    canonical_durer_mech_eval_message, canonical_mecheval_message, enforce_keyfile_permissions,
-    generate_ed25519_signing_key, load_signing_key, parse_signing_key_hex, save_signing_key_hex,
-    sign_durer_mech_eval_attestation, sign_durer_mecheval_witness, sign_hex,
-    sign_mecheval_attestation, validate_hex_32, verify_durer_mech_eval_attestation,
-    verify_durer_mecheval_witness, verify_hex, verify_mecheval_attestation,
+    MECHEVAL_ATTESTATION_SCHEMA_V2, MechEvalAttestation, SCHLIEREN_MECHEVAL_DOMAIN_SEP,
+    SCHLIEREN_MECHEVAL_DOMAIN_SEP_V2, canonical_durer_commit_message,
+    canonical_durer_mech_eval_message, canonical_mecheval_message, canonical_mecheval_message_v2,
+    enforce_keyfile_permissions, generate_ed25519_signing_key, load_signing_key,
+    parse_signing_key_hex, save_signing_key_hex, sign_durer_mech_eval_attestation,
+    sign_durer_mecheval_witness, sign_hex, sign_mecheval_attestation, validate_hex_32,
+    verify_durer_mech_eval_attestation, verify_durer_mecheval_witness, verify_hex,
+    verify_mecheval_attestation, verify_mecheval_signature,
 };
 pub use diff::{
     ContrastiveLogitResult, DIFF_REPORT_SCHEMA, DeltaCrosscoderResult, DiffConfig, DiffReport,

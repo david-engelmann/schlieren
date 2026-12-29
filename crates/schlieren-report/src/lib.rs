@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use schlieren_core::{
-    DiffReport, InterferenceReport, MechEvalAttestation, SchlierenError, TrajectoryReport,
+    DURER_MECH_EVAL_SCHEMA, DiffReport, InterferenceReport, MechEvalAttestation, SchlierenError,
+    TrajectoryReport, validate_hex_32, verify_mecheval_signature,
 };
 
 /// Serialize a `DiffReport` to pretty canonical JSON with trailing newline.
@@ -349,11 +350,29 @@ fn render_cka_layer_svg(layer_cka: &BTreeMap<usize, f64>) -> String {
     )
 }
 
+fn example_data_banner_html(enabled: bool) -> &'static str {
+    if enabled {
+        "<div class=\"banner-example\" role=\"note\"><strong>Example data</strong> - Synthetic demonstration report generated for preview purposes; not a measurement of a real model checkpoint.</div>\n  "
+    } else {
+        ""
+    }
+}
+
 /// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Model Diff Card.
 pub fn render_html_diff_card(
     report: &DiffReport,
     attestation: Option<&MechEvalAttestation>,
 ) -> String {
+    render_html_diff_card_with_options(report, attestation, false)
+}
+
+/// Render a standalone HTML5 Model Diff Card with an optional synthetic example-data banner.
+pub fn render_html_diff_card_with_options(
+    report: &DiffReport,
+    attestation: Option<&MechEvalAttestation>,
+    example_banner: bool,
+) -> String {
+    let example_banner_html = example_data_banner_html(example_banner);
     let gate_badge = if report.gate.passed {
         "<span class=\"badge badge-pass\">GATE PASS</span>"
     } else {
@@ -362,14 +381,28 @@ pub fn render_html_diff_card(
 
     let att_badge = match attestation {
         Some(att) => {
-            let pk_short = &att.pubkey_hex[..att.pubkey_hex.len().min(12)];
-            let dg_short = &att.report_blake3_hex[..att.report_blake3_hex.len().min(12)];
-            format!(
-                "<span class=\"badge badge-att\" title=\"Ed25519 MechEval Attestation\">ATTESTED: {} (pk:{} blake3:{})</span>",
-                escape_html(&att.witness_id),
-                escape_html(pk_short),
-                escape_html(dg_short)
-            )
+            let sig_ok = if att.schema == DURER_MECH_EVAL_SCHEMA {
+                validate_hex_32(&att.pubkey_hex).is_ok()
+                    && validate_hex_32(&att.report_blake3_hex).is_ok()
+                    && att.signature_hex.trim().len() == 128
+            } else {
+                verify_mecheval_signature(att, None).is_ok()
+            };
+            if sig_ok {
+                let pk_short = &att.pubkey_hex[..att.pubkey_hex.len().min(12)];
+                let dg_short = &att.report_blake3_hex[..att.report_blake3_hex.len().min(12)];
+                format!(
+                    "<span class=\"badge badge-att\" title=\"Ed25519 MechEval Attestation\">ATTESTED: {} (pk:{} blake3:{})</span>",
+                    escape_html(&att.witness_id),
+                    escape_html(pk_short),
+                    escape_html(dg_short)
+                )
+            } else {
+                format!(
+                    "<span class=\"badge badge-fail\" title=\"Attestation signature verification failed\">INVALID ATTESTATION: {}</span>",
+                    escape_html(&att.witness_id)
+                )
+            }
         }
         None => "<span class=\"badge badge-muted\">UNATTESTED</span>".to_string(),
     };
@@ -460,8 +493,8 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>Per-Head GQA S_H Decomposition</h3>\
-            <table><thead><tr><th>Layer</th><th>Tensor</th><th>Heads</th><th class=\"num\">Max Head ||dW||_2</th><th class=\"num\">Mean Head ||dW||_2</th><th class=\"num\">Head Conc.</th><th class=\"num\">Min Head Cos</th></tr></thead>\
-            <tbody>{rows}</tbody></table></div>"
+            <div class=\"table-wrap\"><table><thead><tr><th>Layer</th><th>Tensor</th><th>Heads</th><th class=\"num\">Max Head ||dW||_2</th><th class=\"num\">Mean Head ||dW||_2</th><th class=\"num\">Head Conc.</th><th class=\"num\">Min Head Cos</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div></div>"
         );
     }
     if !report.gmt_hybrid.gated_deltanet_gram.is_empty() {
@@ -479,8 +512,8 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>GatedDeltaNet O(d_k) Gram Invariants</h3>\
-            <table><thead><tr><th>Layer</th><th class=\"num\">Q Gram Drift</th><th class=\"num\">K Gram Drift</th><th class=\"num\">QK Cross-Gram Drift</th></tr></thead>\
-            <tbody>{rows}</tbody></table></div>"
+            <div class=\"table-wrap\"><table><thead><tr><th>Layer</th><th class=\"num\">Q Gram Drift</th><th class=\"num\">K Gram Drift</th><th class=\"num\">QK Cross-Gram Drift</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div></div>"
         );
     }
     if !report.gmt_hybrid.double_width_gated_q.is_empty() {
@@ -499,8 +532,8 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>Double-Width Gated q_proj (Q vs Gate Split)</h3>\
-            <table><thead><tr><th>Layer</th><th>Tensor</th><th class=\"num\">||dW_Q||_2</th><th class=\"num\">||dW_Gate||_2</th><th class=\"num\">Gate/Q Ratio</th></tr></thead>\
-            <tbody>{rows}</tbody></table></div>"
+            <div class=\"table-wrap\"><table><thead><tr><th>Layer</th><th>Tensor</th><th class=\"num\">||dW_Q||_2</th><th class=\"num\">||dW_Gate||_2</th><th class=\"num\">Gate/Q Ratio</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div></div>"
         );
     }
     if !report.gmt_hybrid.gemma_k_eq_v_layers.is_empty() {
@@ -522,8 +555,8 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>Gemma 4 attention_k_eq_v Layers</h3>\
-            <table><thead><tr><th>Layer</th><th>v_proj Status</th><th class=\"num\">||dW_k||_F</th><th class=\"num\">||dW_k||_2</th></tr></thead>\
-            <tbody>{rows}</tbody></table></div>"
+            <div class=\"table-wrap\"><table><thead><tr><th>Layer</th><th>v_proj Status</th><th class=\"num\">||dW_k||_F</th><th class=\"num\">||dW_k||_2</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div></div>"
         );
     }
     if !report.gmt_hybrid.dora_layers.is_empty() {
@@ -545,8 +578,8 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>DoRA Direction vs. Magnitude</h3>\
-            <table><thead><tr><th>Layer</th><th>Module</th><th class=\"num\">Dir ||dW||_2</th><th class=\"num\">Dir ||dW||_F</th><th class=\"num\">Mag ||dm||_2</th><th class=\"num\">Rel Mag Shift</th></tr></thead>\
-            <tbody>{rows}</tbody></table></div>"
+            <div class=\"table-wrap\"><table><thead><tr><th>Layer</th><th>Module</th><th class=\"num\">Dir ||dW||_2</th><th class=\"num\">Dir ||dW||_F</th><th class=\"num\">Mag ||dm||_2</th><th class=\"num\">Rel Mag Shift</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div></div>"
         );
     }
     if !report.gmt_hybrid.moe_routers.is_empty() {
@@ -568,8 +601,8 @@ pub fn render_html_diff_card(
         let _ = write!(
             gmt_blocks,
             "<div class=\"subcard\"><h3>MoE Router &amp; Expert Specialization</h3>\
-            <table><thead><tr><th>Layer</th><th>Router</th><th>Experts</th><th class=\"num\">||dW||_F</th><th class=\"num\">||dW||_2</th><th class=\"num\">Min Row Cos</th><th class=\"num\">Expert Frob CV</th></tr></thead>\
-            <tbody>{rows}</tbody></table></div>"
+            <div class=\"table-wrap\"><table><thead><tr><th>Layer</th><th>Router</th><th>Experts</th><th class=\"num\">||dW||_F</th><th class=\"num\">||dW||_2</th><th class=\"num\">Min Row Cos</th><th class=\"num\">Expert Frob CV</th></tr></thead>\
+            <tbody>{rows}</tbody></table></div></div>"
         );
     }
     if gmt_blocks.is_empty() {
@@ -701,28 +734,30 @@ body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-se
 .hero-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}\n\
 .brand {{ font-size: 22px; font-weight: 700; letter-spacing: 0.02em; color: #f8fafc; }}\n\
 .brand span {{ color: var(--accent); }}\n\
-.meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 18px; margin-top: 12px; font-size: 13px; color: #cbd5e1; }}\n\
-.badges {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}\n\
-.badge {{ display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
+.meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px 18px; margin-top: 12px; font-size: 13px; color: #cbd5e1; }}\n\
+.badges {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }}\n\
+.badge {{ display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }}\n\
 .badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
 .badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
 .badge-att {{ background: rgba(34,211,238,0.16); color: #67e8f9; border: 1px solid rgba(103,232,249,0.38); }}\n\
 .badge-muted {{ background: rgba(148,163,184,0.14); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }}\n\
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
-.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
+.banner-example {{ background: rgba(245,158,11,0.14); border: 1px solid rgba(251,191,36,0.45); color: #fde68a; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }}\n\
 .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}\n\
 .kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; color: #f8fafc; }}\n\
-.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
-.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }}\n\
+.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
+.charts > * {{ min-width: 0; }}\n\
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; min-width: 0; }}\n\
 .panel h2 {{ margin: 0 0 12px 0; font-size: 15px; color: #f8fafc; }}\n\
 .subcard {{ margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }}\n\
 .subcard h3 {{ margin: 0 0 8px 0; font-size: 13px; color: #cbd5e1; }}\n\
-.chart-svg {{ width: 100%; height: auto; display: block; }}\n\
+.chart-svg {{ width: 100%; max-width: 100%; height: auto; display: block; }}\n\
 .controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }}\n\
-input, select, button {{ background: #020617; color: var(--text); border: 1px solid #334155; border-radius: 6px; padding: 7px 10px; font-size: 13px; }}\n\
+input, select, button {{ background: #020617; color: var(--text); border: 1px solid #334155; border-radius: 6px; padding: 7px 10px; font-size: 13px; max-width: 100%; }}\n\
 button {{ cursor: pointer; background: #082f49; border-color: #0284c7; }}\n\
 button:hover {{ background: #0369a1; }}\n\
-.table-wrap {{ overflow-x: auto; }}\n\
+.table-wrap {{ max-width: 100%; overflow-x: auto; }}\n\
 table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}\n\
 th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}\n\
 th {{ color: #94a3b8; font-weight: 600; cursor: pointer; user-select: none; }}\n\
@@ -736,7 +771,7 @@ th:hover {{ color: #e2e8f0; }}\n\
 </head>\n\
 <body>\n\
 <div class=\"wrap\">\n\
-  <div class=\"hero\">\n\
+  {example_banner_html}<div class=\"hero\">\n\
     <div class=\"hero-top\">\n\
       <div class=\"brand\"><span>schlieren</span> Model Diff Card</div>\n\
       <div class=\"badges\">{gate_badge}{att_badge}</div>\n\
@@ -1373,7 +1408,7 @@ fn render_interference_heatmap_svg(matrix: &[Vec<f64>], labels: &[String]) -> St
     }
 
     format!(
-        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" style=\"max-width:{:.0}px\" role=\"img\" aria-label=\"Round-to-Round Interference Cosine Heatmap\">\
+        "<svg viewBox=\"0 0 {width:.0} {height:.0}\" class=\"chart-svg\" style=\"max-width:min({:.0}px, 100%)\" role=\"img\" aria-label=\"Round-to-Round Interference Cosine Heatmap\">\
         <rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#0f172a\" rx=\"8\"/>\
         {body}\
         <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"10\">rose=-1.0 (undoing) | slate=0.0 (orthogonal) | emerald=+1.0 (constructive)</text>\
@@ -1463,6 +1498,15 @@ fn render_trajectory_interference_panel(report: &TrajectoryReport) -> String {
 }
 /// Render a standalone, zero-CDN, ASCII-only interactive HTML5 Trajectory Card.
 pub fn render_html_trajectory_card(report: &TrajectoryReport) -> String {
+    render_html_trajectory_card_with_options(report, false)
+}
+
+/// Render a standalone HTML5 Trajectory Card with an optional synthetic example-data banner.
+pub fn render_html_trajectory_card_with_options(
+    report: &TrajectoryReport,
+    example_banner: bool,
+) -> String {
+    let example_banner_html = example_data_banner_html(example_banner);
     let badge = if report.passed {
         "<span class=\"badge badge-pass\">TRAJECTORY PASS</span>"
     } else {
@@ -1517,18 +1561,20 @@ body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-se
 .hero {{ background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }}\n\
 .hero-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}\n\
 .brand {{ font-size: 22px; font-weight: 700; color: #f8fafc; }} .brand span {{ color: var(--accent); }}\n\
-.badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
+.badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }}\n\
 .badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
 .badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
-.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
+.banner-example {{ background: rgba(245,158,11,0.14); border: 1px solid rgba(251,191,36,0.45); color: #fde68a; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }}\n\
 .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}\n\
 .kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}\n\
-.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
-.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }}\n\
+.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
+.charts > * {{ min-width: 0; }}\n\
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; min-width: 0; }}\n\
 .panel h2 {{ margin: 0 0 12px 0; font-size: 15px; }}\n\
-.chart-svg {{ width: 100%; height: auto; display: block; }}\n\
-.table-wrap {{ overflow-x: auto; }}\n\
+.chart-svg {{ width: 100%; max-width: 100%; height: auto; display: block; }}\n\
+.table-wrap {{ max-width: 100%; overflow-x: auto; }}\n\
 table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}\n\
 th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}\n\
 th {{ color: var(--muted); font-weight: 600; }}\n\
@@ -1541,7 +1587,7 @@ button {{ cursor: pointer; background: #082f49; color: var(--text); border: 1px 
 </head>\n\
 <body>\n\
 <div class=\"wrap\">\n\
-  <div class=\"hero\">\n\
+  {example_banner_html}<div class=\"hero\">\n\
     <div class=\"hero-top\">\n\
       <div class=\"brand\"><span>schlieren</span> Trajectory Card</div>\n\
       <div>{badge}</div>\n\
@@ -1602,12 +1648,21 @@ pub fn write_html_trajectory_card(
     report: &TrajectoryReport,
     out_path: &Path,
 ) -> Result<PathBuf, SchlierenError> {
+    write_html_trajectory_card_with_options(report, false, out_path)
+}
+
+/// Write a standalone HTML5 Trajectory Card with an optional synthetic example-data banner.
+pub fn write_html_trajectory_card_with_options(
+    report: &TrajectoryReport,
+    example_banner: bool,
+    out_path: &Path,
+) -> Result<PathBuf, SchlierenError> {
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
-    let html = render_html_trajectory_card(report);
+    let html = render_html_trajectory_card_with_options(report, example_banner);
     fs::write(out_path, html.as_bytes())?;
     Ok(out_path.to_path_buf())
 }
@@ -1689,6 +1744,15 @@ fn render_interference_layer_curves_svg(report: &InterferenceReport) -> String {
 
 /// Render a standalone, zero-CDN, ASCII-only interactive HTML5 LoRA Interference Card.
 pub fn render_html_interference_card(report: &InterferenceReport) -> String {
+    render_html_interference_card_with_options(report, false)
+}
+
+/// Render a standalone HTML5 LoRA Interference Card with an optional synthetic example-data banner.
+pub fn render_html_interference_card_with_options(
+    report: &InterferenceReport,
+    example_banner: bool,
+) -> String {
+    let example_banner_html = example_data_banner_html(example_banner);
     let badge = if report.passed {
         "<span class=\"badge badge-pass\">INTERFERENCE PASS</span>"
     } else {
@@ -1749,18 +1813,20 @@ body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-se
 .hero {{ background: linear-gradient(135deg, #0f172a 0%, #082f49 55%, #1e1b4b 100%); border: 1px solid #1e293b; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }}\n\
 .hero-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}\n\
 .brand {{ font-size: 22px; font-weight: 700; color: #f8fafc; }} .brand span {{ color: var(--accent); }}\n\
-.badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}\n\
+.badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }}\n\
 .badge-pass {{ background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(52,211,153,0.4); }}\n\
 .badge-fail {{ background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(251,113,133,0.4); }}\n\
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
-.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}\n\
+.banner-example {{ background: rgba(245,158,11,0.14); border: 1px solid rgba(251,191,36,0.45); color: #fde68a; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; }}\n\
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }}\n\
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }}\n\
 .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}\n\
 .kpi-val {{ font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }}\n\
-.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
-.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }}\n\
+.charts {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 14px; margin-bottom: 18px; }}\n\
+.charts > * {{ min-width: 0; }}\n\
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; min-width: 0; }}\n\
 .panel h2 {{ margin: 0 0 12px 0; font-size: 15px; }}\n\
-.chart-svg {{ width: 100%; height: auto; display: block; }}\n\
-.table-wrap {{ overflow-x: auto; }}\n\
+.chart-svg {{ width: 100%; max-width: 100%; height: auto; display: block; }}\n\
+.table-wrap {{ max-width: 100%; overflow-x: auto; }}\n\
 table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}\n\
 th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}\n\
 th {{ color: var(--muted); font-weight: 600; }}\n\
@@ -1773,7 +1839,7 @@ button {{ cursor: pointer; background: #082f49; color: var(--text); border: 1px 
 </head>\n\
 <body>\n\
 <div class=\"wrap\">\n\
-  <div class=\"hero\">\n\
+  {example_banner_html}<div class=\"hero\">\n\
     <div class=\"hero-top\">\n\
       <div class=\"brand\"><span>schlieren</span> LoRA Chain Interference Card</div>\n\
       <div>{badge}</div>\n\
@@ -1833,12 +1899,21 @@ pub fn write_html_interference_card(
     report: &InterferenceReport,
     out_path: &Path,
 ) -> Result<PathBuf, SchlierenError> {
+    write_html_interference_card_with_options(report, false, out_path)
+}
+
+/// Write a standalone HTML5 LoRA Chain Interference Card with an optional synthetic example-data banner.
+pub fn write_html_interference_card_with_options(
+    report: &InterferenceReport,
+    example_banner: bool,
+    out_path: &Path,
+) -> Result<PathBuf, SchlierenError> {
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
-    let html = render_html_interference_card(report);
+    let html = render_html_interference_card_with_options(report, example_banner);
     fs::write(out_path, html.as_bytes())?;
     Ok(out_path.to_path_buf())
 }
@@ -1849,12 +1924,22 @@ pub fn write_html_diff_card(
     attestation: Option<&MechEvalAttestation>,
     out_path: &Path,
 ) -> Result<PathBuf, SchlierenError> {
+    write_html_diff_card_with_options(report, attestation, false, out_path)
+}
+
+/// Write a standalone HTML5 Model Diff Card with an optional synthetic example-data banner.
+pub fn write_html_diff_card_with_options(
+    report: &DiffReport,
+    attestation: Option<&MechEvalAttestation>,
+    example_banner: bool,
+    out_path: &Path,
+) -> Result<PathBuf, SchlierenError> {
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
-    let html = render_html_diff_card(report, attestation);
+    let html = render_html_diff_card_with_options(report, attestation, example_banner);
     fs::write(out_path, html.as_bytes())?;
     Ok(out_path.to_path_buf())
 }
@@ -1998,7 +2083,28 @@ mod tests {
         assert!(html.contains("DoRA Direction"));
         assert!(html.contains("Linear CKA Drift"));
         assert!(html.contains("Max Intruder Score"));
+        assert!(html.contains("minmax(min(460px, 100%), 1fr)"));
+        assert!(!html.contains("minmax(460px, 1fr)"));
         assert!(!html.contains("</thead>\n\\"));
+
+        // Forged attestation must never receive an ATTESTED badge even if passed directly.
+        let forged = MechEvalAttestation {
+            schema: schlieren_core::MECHEVAL_ATTESTATION_SCHEMA_V2.to_string(),
+            witness_id: "forged_witness".to_string(),
+            role: "MechEval".to_string(),
+            target_model: "Qwen/Qwen3-0.6B".to_string(),
+            report_schema: DIFF_REPORT_SCHEMA.to_string(),
+            report_blake3_hex: "11".repeat(32),
+            gate_passed: true,
+            artifact_digests: BTreeMap::new(),
+            pubkey_hex: "22".repeat(32),
+            signature_hex: "00".repeat(64),
+        };
+        let forged_html = render_html_diff_card_with_options(&rep, Some(&forged), true);
+        assert!(forged_html.is_ascii());
+        assert!(!forged_html.contains("ATTESTED: forged_witness"));
+        assert!(forged_html.contains("INVALID ATTESTATION: forged_witness"));
+        assert!(forged_html.contains("Example data"));
 
         let summary_txt = render_terminal_summary(&rep);
         assert!(summary_txt.is_ascii());
@@ -2081,6 +2187,10 @@ mod tests {
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("Trajectory Card"));
         assert!(html.contains("polyline"));
+        assert!(html.contains("minmax(min(460px, 100%), 1fr)"));
+        assert!(!html.contains("minmax(460px, 1fr)"));
+        let ex_html = render_html_trajectory_card_with_options(&rep, true);
+        assert!(ex_html.contains("Example data"));
     }
 
     #[test]
