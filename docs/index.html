@@ -2536,16 +2536,12 @@ button {
       });
     }
 
-    // Mean reference dashed line
+    // Mean reference dashed line (label pill drawn above bars after data layer)
     var meanY = yFor(meanVal);
     svg.appendChild(svgEl('line', {
       x1: pL, y1: meanY, x2: W - pR, y2: meanY,
       stroke: 'rgba(148,163,184,0.6)', 'stroke-width': 1.4, 'stroke-dasharray': '4 4'
     }));
-    svg.appendChild(svgEl('text', {
-      x: W - pR - 4, y: Math.max(pT + 12, meanY - 6), fill: '#cbd5e1', 'font-size': 10.5,
-      'text-anchor': 'end', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
-    }, 'avg ' + meanVal.toFixed(meta.digits)));
 
     // Render bars or area curve
     var barNodes = [];
@@ -2593,6 +2589,21 @@ button {
         svg.appendChild(dot);
       });
     }
+
+    // Crisp opaque pill for mean value positioned cleanly above bars/curves
+    var avgTxt = 'avg ' + meanVal.toFixed(meta.digits);
+    var avgW = Math.max(76, avgTxt.length * 6.8 + 16);
+    var avgX = W - pR - avgW - 2;
+    var avgY = Math.max(pT + 2, meanY - 22);
+    svg.appendChild(svgEl('rect', {
+      x: avgX, y: avgY, width: avgW, height: 18, rx: 9,
+      fill: '#0b1222', stroke: 'rgba(148,163,184,0.35)', 'stroke-width': 1
+    }));
+    svg.appendChild(svgEl('text', {
+      x: avgX + avgW / 2, y: avgY + 12.5, fill: '#e2e8f0', 'font-size': 10,
+      'text-anchor': 'middle', 'font-weight': '600',
+      'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+    }, avgTxt));
 
     // Sparse, clean X-axis ticks + full-height hover bands
     var step = n > 38 ? 4 : (n > 28 ? 3 : 2);

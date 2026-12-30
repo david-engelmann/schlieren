@@ -590,7 +590,8 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 }
                 None => None,
             };
-            let out = write_html_diff_card_with_options(&report, att.as_ref(), example_banner, &html)?;
+            let out =
+                write_html_diff_card_with_options(&report, att.as_ref(), example_banner, &html)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({ "html_path": out }))?
@@ -688,7 +689,8 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                         .expect("checked present")
                         .decoupled_novel_ratio;
                     let pvg = mech.pvg_redteam.as_ref().expect("checked present");
-                    let sneaky_exploits = (pvg.sneaky_prover_bypass_rate * (pvg.num_rollouts as f64))
+                    let sneaky_exploits = (pvg.sneaky_prover_bypass_rate
+                        * (pvg.num_rollouts as f64))
                         .round()
                         .max(0.0) as usize;
                     let digest_hex =
@@ -807,9 +809,9 @@ fn run(cli: Cli) -> Result<bool, SchlierenError> {
                 }
                 MECHEVAL_ATTESTATION_SCHEMA | MECHEVAL_ATTESTATION_SCHEMA_V2 => {
                     let rp = report.ok_or_else(|| {
-                        SchlierenError::InvalidInput(
-                            format!("--report is required to verify {schema} attestations"),
-                        )
+                        SchlierenError::InvalidInput(format!(
+                            "--report is required to verify {schema} attestations"
+                        ))
                     })?;
                     let report_bytes = fs::read(&rp)?;
                     let att: MechEvalAttestation = serde_json::from_slice(&att_bytes)?;

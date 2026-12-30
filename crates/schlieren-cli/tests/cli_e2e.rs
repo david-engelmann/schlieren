@@ -144,7 +144,11 @@ fn cli_diff_report_attest_verify_and_gate_fail() {
     forged_val["report_blake3_hex"] = serde_json::Value::String("11".repeat(32));
     let forged_path = dir.path().join("forged.json");
     let forged_html = dir.path().join("forged_card.html");
-    fs::write(&forged_path, serde_json::to_vec_pretty(&forged_val).unwrap()).unwrap();
+    fs::write(
+        &forged_path,
+        serde_json::to_vec_pretty(&forged_val).unwrap(),
+    )
+    .unwrap();
     assert!(
         !Command::new(bin)
             .args([

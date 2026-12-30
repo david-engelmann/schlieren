@@ -156,7 +156,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ver = sub.add_parser(
         "verify",
-        help="Verify an Ed25519 MechEval attestation (schlieren-mecheval-v2, legacy v1, or durer-mech-eval-v1)",
+        help=(
+            "Verify an Ed25519 MechEval attestation "
+            "(schlieren-mecheval-v2, legacy v1, or durer-mech-eval-v1)"
+        ),
     )
     p_ver.add_argument("--report")
     p_ver.add_argument("--attestation", required=True)

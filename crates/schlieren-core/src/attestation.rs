@@ -691,7 +691,9 @@ mod tests {
         v1_with_digests
             .artifact_digests
             .insert("model.safetensors".to_string(), "0".repeat(64));
-        assert!(verify_mecheval_attestation(report_bytes, &v1_with_digests, Some(&pk_hex)).is_err());
+        assert!(
+            verify_mecheval_attestation(report_bytes, &v1_with_digests, Some(&pk_hex)).is_err()
+        );
     }
 
     #[test]
