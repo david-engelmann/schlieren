@@ -264,10 +264,7 @@ fn py_analyze_trajectory_json(
 
 #[pyfunction]
 #[pyo3(name = "render_html_trajectory_card", signature = (trajectory_json, example_banner=false))]
-fn py_render_html_trajectory_card(
-    trajectory_json: &str,
-    example_banner: bool,
-) -> PyResult<String> {
+fn py_render_html_trajectory_card(trajectory_json: &str, example_banner: bool) -> PyResult<String> {
     let rep: TrajectoryReport =
         serde_json::from_str(trajectory_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(render_html_trajectory_card_with_options(
