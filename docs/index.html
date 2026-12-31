@@ -2590,11 +2590,16 @@ button {
       });
     }
 
-    // Crisp opaque pill for mean value positioned cleanly above bars/curves
+    // Crisp opaque pill for mean value positioned in empty space above all bars/curves
     var avgTxt = 'avg ' + meanVal.toFixed(meta.digits);
     var avgW = Math.max(76, avgTxt.length * 6.8 + 16);
     var avgX = W - pR - avgW - 2;
-    var avgY = Math.max(pT + 2, meanY - 22);
+    var highestDataY = plotH + pT;
+    layers.forEach(function (l) {
+      var ly = yFor(l[meta.key]);
+      if (ly < highestDataY) highestDataY = ly;
+    });
+    var avgY = Math.max(4, Math.min(meanY, highestDataY) - 24);
     svg.appendChild(svgEl('rect', {
       x: avgX, y: avgY, width: avgW, height: 18, rx: 9,
       fill: '#0b1222', stroke: 'rgba(148,163,184,0.35)', 'stroke-width': 1
