@@ -6,10 +6,10 @@ import json
 import sys
 from pathlib import Path
 from statistics import mean
-from typing import Any, Dict, List
+from typing import Any
 
 
-def _segment_stats(layers: List[Dict[str, Any]], lo: int, hi: int) -> Dict[str, float]:
+def _segment_stats(layers: list[dict[str, Any]], lo: int, hi: int) -> dict[str, float]:
     seg = [row for row in layers if lo <= int(row["layer"]) <= hi]
     if not seg:
         raise ValueError(f"No layers found in range L{lo}-L{hi}")
